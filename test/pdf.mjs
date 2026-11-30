@@ -400,3 +400,41 @@ test('P11 transform 投影数学：旋转与 CropBox 偏移都正确', () => {
   assert.equal(box(tc, r).left, 150, 'x 偏移 +50')
   assert.equal(box(tc, r).top, -670, 'y 偏移 +30')
 })
+
+
+/* ------------------------------------------------------------------ */
+/* 格式判定：显示名不能影响体积上限                                    */
+/* ------------------------------------------------------------------ */
+
+test('P12 有 filePath 时按真实扩展名判格式，title 不能覆盖（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('async openDoc(request)')
+  const block = src.slice(i, i + 900)
+
+  assert.ok(/filePath\s*\n?\s*\? path\.basename\(filePath\)/.test(block)
+    || /filePath\s*\? path\.basename\(filePath\)/.test(block),
+    '有 filePath 时必须用它的 basename 判格式')
+  // nameHint 的三元：filePath 分支在前，fileName/title 只在 else（上传）分支
+  const ternary = block.slice(block.indexOf('const nameHint'), block.indexOf('const isPdfHint'))
+  const filePathPart = ternary.slice(0, ternary.indexOf(':'))
+  assert.ok(!/title|fileName/.test(filePathPart), 'filePath 分支不能掺入 title/fileName')
+
+  // 行为验证：造一个 >docx 上限但 <pdf 上限的假文件，配误导性 title
+  await withTemp(async (dir) => {
+    const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 20 })
+
+    // 一个 2MB 的 PDF，起个不含扩展名的 title「Report」——以前会按 docx 1MB 拒绝
+    const pdfPath = join(dir, 'real.pdf')
+    writeFileSync(pdfPath, Buffer.alloc(2 * 1024 * 1024, 0x25)) // 内容无所谓，先测体积门槛
+    const r = await svc.openDoc({ filePath: pdfPath, title: 'Report' })
+    assert.notEqual(r.error?.code, 'doc/file-too-large',
+      'PDF 配中性 title 不该被 docx 上限拒绝：' + JSON.stringify(r.error))
+
+    // 一个 2MB 的 docx，起个 .pdf 结尾的 title——以前会拿到 PDF 的宽松上限
+    const docxPath = join(dir, 'real.docx')
+    writeFileSync(docxPath, Buffer.alloc(2 * 1024 * 1024, 0x25))
+    const r2 = await svc.openDoc({ filePath: docxPath, title: 'Report.pdf' })
+    assert.equal(r2.error?.code, 'doc/file-too-large',
+      'docx 不能被误导性 title 骗到 PDF 上限：' + JSON.stringify(r2.error))
+  })
+})
