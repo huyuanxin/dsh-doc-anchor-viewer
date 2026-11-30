@@ -775,3 +775,35 @@ test('P24 重复上传相同内容 → 同一 docId，标记不丢（PR review�
     assert.equal(after.marks.length, 1, '标记不能丢')
   })
 })
+
+
+test('P25 上传失败时清理 incoming-* 临时文件，不堆积磁盘垃圾（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('async handleUploadRequest')
+  const fn = src.slice(i, i + 4000)
+  assert.ok(/finally\s*\{/.test(fn), '必须有 finally 清理')
+  assert.ok(/tmpPath/.test(fn.slice(fn.indexOf('finally'))), 'finally 里要清理 tmpPath')
+  assert.ok(/request\.body\?\.cancel/.test(fn), '失败时要 cancel request body')
+
+  await withTemp(async (dir) => {
+    const svc = new DocAnchorViewer({}, {})
+    // 源流中途失败
+    const boom = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array([1,2,3])) },
+      pull() { throw new Error('simulated disconnect') },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=x.docx', {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+      body: boom, duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 500)
+
+    // 检查 uploads 目录没有残留 incoming-* 文件
+    const { readdirSync } = await import('node:fs')
+    const uploads = join(dir, 'uploads')
+    let leftovers = []
+    try { leftovers = readdirSync(uploads).filter(n => n.startsWith('incoming-')) } catch {}
+    assert.deepEqual(leftovers, [], '失败后不能残留 incoming-* 临时文件')
+  })
+})
