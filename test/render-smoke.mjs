@@ -374,3 +374,22 @@ test('R11 onPickFile 只走二进制上传，失败明确报错', () => {
   assert.ok(!fn.includes('btoa('), '不再有 base64 回退')
   assert.ok(!fn.includes("'openDoc'"), 'client 不再调 Remote openDoc')
 })
+
+
+test('R12 docx 用旧引擎兼容渲染选项，避免浮动对象错位', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const OPTS = {')
+  const opts = src.slice(i, i + 900)
+  // 实测：新引擎默认 awaitLayout/fixedPageHeight/preserveComplexFieldResults 会让
+  // Word 文本框压在表格上（与旧引擎不一致）；ignoreLastRenderedPageBreak=false
+  // 会让目录多出点引导线。这些选项必须显式关掉。
+  for (const [kw, val] of [
+    ['ignoreLastRenderedPageBreak', 'true'],
+    ['strictWordCompatibility', 'false'],
+    ['awaitLayout', 'false'],
+    ['fixedPageHeight', 'false'],
+    ['preserveComplexFieldResults', 'false'],
+  ]) {
+    assert.ok(new RegExp(kw + ':\\s*' + val).test(opts), kw + ' 必须为 ' + val)
+  }
+})
