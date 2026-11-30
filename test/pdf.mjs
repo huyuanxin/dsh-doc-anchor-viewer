@@ -581,3 +581,23 @@ test('P16 书签递归不受深度限制：4 级全保留，层级准确（PR re
   assert.deepEqual(r.outline.map((o) => o.title), ['L1', 'L2', 'L3', 'L4'])
   assert.deepEqual(r.outline.map((o) => o.level), [1, 2, 3, 4], '层级要逐级递增')
 })
+
+
+test('P17 PDF 测试完全自包含，不依赖开发者本机文件（PR review，CI 守卫）', () => {
+  // review 原话：clean checkout reports passing tests without testing PDF。
+  // 这条守卫防止以后有人重新引入「按文件存在与否跳过」的模式或本机路径。
+  const src = readFileSync(new URL('./pdf.mjs', import.meta.url), 'utf8')
+  // 用拼接避免匹配到本测试自己的断言字符串（自指陷阱）
+  const bad1 = 'exists' + 'Sync'
+  const bad2 = 'makeTiny' + 'Pdf'
+  const bad3 = 'C:' + String.fromCharCode(92, 92) + 'Users'
+  assert.ok(!src.includes(bad1), '不能按文件存在与否跳过')
+  assert.ok(!src.includes(bad3), '不能有开发者本机 Windows 路径')
+  assert.ok(!src.includes(bad2), '废弃的临时夹具函数不应复活')
+  assert.ok(/from '\.\/pdffixture\.mjs'/.test(src), '要用可移植夹具')
+
+  // 夹具生成器本身要能独立产出可解析的 PDF
+  const fixture = makePdf({ pages: [[{ text: 'CI', x: 72, y: 700 }]] })
+  assert.ok(fixture.length > 100, '夹具要是有效字节')
+  assert.equal(fixture.subarray(0, 5).toString('latin1'), '%PDF-', '夹具是真正的 PDF')
+})
