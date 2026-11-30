@@ -279,3 +279,31 @@ test('P7 锚点热区最小尺寸：再小就点不到', () => {
   assert.equal(w, 12, '宽度至少 12px')
   assert.equal(h, 10, '高度至少 10px')
 })
+
+/* ------------------------------------------------------------------ */
+/* 高 DPI 渲染                                                         */
+/* ------------------------------------------------------------------ */
+
+test('P8 canvas 后备像素与 render viewport 必须同倍率放大（DPR 一致性）', () => {
+  // PR review 抓到的真 bug：以前只把 canvas.width/height 乘了 DPR，
+  // render 仍用未放大的 vp → DPR=2 时内容只画进左上四分之一，锚点错位。
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const dpr = window.devicePixelRatio')
+  assert.ok(i > 0, '必须读取 devicePixelRatio')
+  const block = src.slice(i, i + 900)
+
+  // render 必须用放大后的 viewport，不能用原来的 vp
+  assert.ok(/renderVp = dpr === 1 \? vp : page\.getViewport\(\{ scale: scale \* dpr \}\)/.test(block),
+    'render viewport 必须按 DPR 放大')
+  assert.ok(/canvas\.width = Math\.floor\(renderVp\.width\)/.test(block), 'canvas 后备宽用 renderVp')
+  assert.ok(/canvas\.height = Math\.floor\(renderVp\.height\)/.test(block), 'canvas 后备高用 renderVp')
+  assert.ok(/canvas\.style\.width = Math\.floor\(vp\.width\)/.test(block), 'CSS 宽保持逻辑像素')
+  assert.ok(/canvas\.style\.height = Math\.floor\(vp\.height\)/.test(block), 'CSS 高保持逻辑像素')
+  assert.ok(/page\.render\(\{ canvasContext: ctx, viewport: renderVp \}\)/.test(block),
+    'render 必须传 renderVp（不是 vp）')
+
+  // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外
+  const anchors = src.slice(src.indexOf('const r = p.rect'), src.indexOf('host.appendChild(pageEl)'))
+  assert.ok(!/dpr/.test(anchors), '锚点定位不能掺入 DPR')
+  assert.ok(/r\.x \* scale/.test(anchors), '锚点用逻辑 scale')
+})
