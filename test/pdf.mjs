@@ -709,3 +709,33 @@ test('P22 超长 docx 的 document.xml 解压上限放宽，不被误判为压�
     assert.ok(r.doc.stats.paragraphs >= 5000)
   })
 })
+
+
+test('P23 上传流式写失败 → 返回业务错误，不产生 unhandled stream error（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  // 源码守卫：必须用 pipeline（统一管理读写端错误），不能手写 read 循环
+  const i = src.indexOf('async handleUploadRequest')
+  const fn = src.slice(i, i + 2200)
+  assert.ok(/await pipeline\(/.test(fn), '必须用 pipeline 管理流错误')
+  assert.ok(/Readable\.fromWeb/.test(fn), 'WHATWG body 要转成 Node 流')
+  assert.ok(!/out\.once\('drain'/.test(fn), '不能有裸 drain 等待（无错误监听会挂死）')
+
+  // 行为验证：source 流读取中途抛错 → 必须返回 upload/write-failed，
+  // 而不是 unhandled error 终止宿主（pipeline 会把源端错误传到这里）。
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const boom = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array([1,2,3])) },
+      pull() { throw new Error('simulated source failure') },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=x.docx', {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+      body: boom, duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 500)
+    const body = await resp.json()
+    assert.equal(body.ok, false)
+    assert.equal(body.error.code, 'upload/write-failed')
+  })
+})
