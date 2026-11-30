@@ -10,17 +10,72 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
 import { parsePdf, groupLines, normText } from '../lib/pdfparse.js'
 import { DocAnchorViewer, REMOTE_METHODS } from '../lib/index.js'
+import { makePdf } from './pdffixture.mjs'
 
-/** 真实 PDF 样本（仓库外，缺失时跳过相关用例）。 */
-const SAMPLE_BOOKMARK = 'C:\\Users\\grg\\Desktop\\工作\\svn\\dsrm\\004-设计\\07-接口文档\\grgWebView 对接文档 2023-08-01.pdf'
-const SAMPLE_PLAIN = 'C:\\Users\\grg\\Desktop\\工作\\svn\\dsrm\\004-设计\\07-接口文档\\阳光招采平台\\信息发布平台信息发布要求.pdf'
+/** 可移植夹具：带书签的 2 页 PDF（多级书签 + 同页同名标题消歧）。 */
+function sampleBookmarked() {
+  return makePdf({
+    pages: [
+      [
+        { text: 'Document Title', x: 72, y: 740, size: 24 },
+        { text: 'Overview A', x: 72, y: 700, size: 18 },
+        { text: 'body text of section A', x: 72, y: 660 },
+        { text: 'Overview B', x: 72, y: 620, size: 18 },
+        { text: 'body text of section B', x: 72, y: 580 },
+      ],
+      [
+        { text: 'Second Page', x: 72, y: 740, size: 20 },
+        { text: 'more content', x: 72, y: 700 },
+      ],
+    ],
+    outlines: [
+      { title: 'Document Title', page: 1, x: 72, y: 740, items: [
+        { title: 'Overview', page: 1, x: 72, y: 700, items: [
+          { title: 'Deep child', page: 1, x: 72, y: 660 },
+        ] },
+        { title: 'Overview', page: 1, x: 72, y: 620 },
+        { title: 'Second Page', page: 2, x: 72, y: 740 },
+      ] },
+    ],
+  })
+}
+
+/**
+ * 可移植夹具：无书签 PDF，字号有大有小用于启发式大纲。
+ *
+ * 用 ASCII：手写 PDF 用 Helvetica（Latin-1），中文会被 PDF.js 解码成乱码。
+ * 夹具只验证管线逻辑（解析/大纲/锚点），内容用什么语言无所谓。
+ */
+function samplePlain() {
+  return makePdf({ pages: [[
+    { text: 'Procurement Notice', x: 72, y: 740, size: 24 },
+    { text: 'Section One: Method', x: 72, y: 700, size: 18 },
+    { text: 'Open tender and competitive negotiation.', x: 72, y: 660, size: 12 },
+    { text: 'Bidders must submit a sealed proposal.', x: 72, y: 635, size: 12 },
+    { text: 'The deadline is strictly enforced.', x: 72, y: 610, size: 12 },
+    { text: 'Section Two: Content', x: 72, y: 580, size: 18 },
+    { text: 'Project name, buyer and price ceiling.', x: 72, y: 555, size: 12 },
+    { text: 'All items must be listed in the schedule.', x: 72, y: 530, size: 12 },
+    { text: 'Attachments are part of the contract.', x: 72, y: 505, size: 12 },
+    { text: 'Section Three: Platform', x: 72, y: 475, size: 18 },
+    { text: 'Publish on the procurement platform.', x: 72, y: 450, size: 12 },
+    { text: 'Changes must be announced as well.', x: 72, y: 425, size: 12 },
+  ]] })
+}
+
+/** 把 fixture 写到临时目录，返回 (dir, path) 供 Host 测试用。 */
+function writeFixture(dir, name, buf) {
+  const p = join(dir, name)
+  writeFileSync(p, buf)
+  return p
+}
 
 /** 临时数据目录。 */
 async function withTemp(fn) {
@@ -66,45 +121,57 @@ test('P2 normText 与 docx/客户端的归一化规则完全一致', () => {
   assert.equal(normText(' a\tb\nc '), 'abc')
 })
 
-test('P3 真实 PDF：无书签时按字号推断标题，且段落带坐标', async () => {
-  if (!existsSync(SAMPLE_BOOKMARK)) return
-  const r = await parsePdf(readFileSync(SAMPLE_BOOKMARK))
-  assert.ok(r.stats.paragraphs > 10)
+test('P3 带书签 PDF：解析出段落与坐标，每页尺寸齐全', async () => {
+  const r = await parsePdf(sampleBookmarked())
   assert.equal(r.stats.outlineSource, 'bookmarks')
-  assert.ok(r.outline.length > 0, '这份样本有书签')
-  assert.ok(r.pageSizes.length === r.stats.pages, '每页都要有尺寸')
+  assert.ok(r.stats.paragraphs >= 7, '至少 7 段文本')
+  assert.equal(r.stats.pages, 2)
+  assert.equal(r.pageSizes.length, 2, '每页都要有尺寸')
   for (const p of r.paragraphs) {
-    if (!p.rect) continue
     assert.ok(p.rect.x >= 0 && p.rect.y >= 0, 'PDF 坐标非负')
     assert.ok(p.rect.w > 0 && p.rect.h > 0, '锚点热区要有面积')
     assert.ok(p.page >= 1 && p.page <= r.stats.pages, '页码在范围内')
   }
 })
 
-test('P4 真实 PDF：书签锚到**不同**段落（不是整页第一段）', async () => {
-  if (!existsSync(SAMPLE_BOOKMARK)) return
-  const r = await parsePdf(readFileSync(SAMPLE_BOOKMARK))
-  const idxs = r.outline.map((o) => o.index)
-  assert.ok(new Set(idxs).size > 1, '多个书签必须锚到不同段落，否则点了等于没点')
+test('P4 书签锚到对应段落，多级书签全部保留', async () => {
+  const r = await parsePdf(sampleBookmarked())
+  // 5 条书签：Root / Overview / Deep child / Overview / Second Page
+  assert.equal(r.outline.length, 5, '三级书签一个都不能丢')
+  const levels = r.outline.map((o) => o.level)
+  assert.ok(levels.includes(1) && levels.includes(2) && levels.includes(3),
+    '层级要真实（1/2/3 都要有），实际 ' + levels.join(','))
+
+  // 每个书签都锚到有文字的段落
   for (const o of r.outline) {
     const p = r.paragraphs[o.index]
-    // 至少有一个书签的锚点文字与标题高度重合
-    assert.ok(p && p.norm.length > 0)
+    assert.ok(p && p.norm.length > 0, '书签 ' + o.title + ' 要锚到实际段落')
   }
-  // 具体验证：「文档预处理后端接口」应锚到自己那行
-  const hit = r.outline.find((o) => o.title.includes('文档预处理'))
-  if (hit) {
-    assert.ok(r.paragraphs[hit.index].text.includes('文档预处理'),
-      '书签要锚到标题本身，而不是页首的文档大标题')
-  }
+  // 「Second Page」应锚到第 2 页
+  const second = r.outline.find((o) => o.title === 'Second Page')
+  assert.ok(second, '要有 Second Page 书签')
+  assert.equal(r.paragraphs[second.index].page, 2, '书签要锚到正确的页')
+})
+
+test('P4b 同页同名标题：用 XYZ 坐标消歧，两条 Overview 锚到不同段', async () => {
+  const r = await parsePdf(sampleBookmarked())
+  const overs = r.outline.filter((o) => o.title === 'Overview')
+  assert.equal(overs.length, 2, '有两个同名书签')
+  assert.notEqual(overs[0].index, overs[1].index,
+    '同页两个 Overview 必须锚到不同段落（坐标消歧），实际都是 ' + overs[0].index)
+  // 分别应落在 y=700 和 y=620 两行
+  const texts = overs.map((o) => r.paragraphs[o.index].text)
+  assert.ok(texts.includes('Overview A') && texts.includes('Overview B'),
+    '应分别锚到 Overview A 与 Overview B，实际 ' + texts.join(','))
 })
 
 test('P5 无书签 PDF：outlineSource=font-size，仍能读出文本', async () => {
-  if (!existsSync(SAMPLE_PLAIN)) return
-  const r = await parsePdf(readFileSync(SAMPLE_PLAIN))
+  const r = await parsePdf(samplePlain())
   assert.equal(r.stats.outlineSource, 'font-size')
-  assert.ok(r.paragraphs.length > 5)
-  assert.ok(r.paragraphs[0].text.includes('采购'), '真实文本要读得出来')
+  assert.ok(r.paragraphs.length >= 7)
+  assert.ok(r.paragraphs.some((p) => p.text.includes('Procurement')), '文本要读得出来')
+  assert.ok(r.outline.length >= 3, '字号启发式应识别出标题')
+  assert.ok(r.outline.every((o) => o.level >= 1 && o.level <= 3))
 })
 
 /* ------------------------------------------------------------------ */
@@ -112,10 +179,10 @@ test('P5 无书签 PDF：outlineSource=font-size，仍能读出文本', async ()
 /* ------------------------------------------------------------------ */
 
 test('H1 openDoc 接受 .pdf，落盘标记 kind=pdf 并带坐标', async () => {
-  if (!existsSync(SAMPLE_BOOKMARK)) return
-  await withTemp(async () => {
+  await withTemp(async (dir) => {
+    const fixture = writeFixture(dir, 'sample.pdf', sampleBookmarked())
     const svc = new DocAnchorViewer({}, {})
-    const r = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+    const r = await svc.openDoc({ filePath: fixture })
     assert.equal(r.ok, true, JSON.stringify(r))
     assert.equal(r.doc.stats.pages, 2)
 
@@ -132,14 +199,14 @@ test('H1 openDoc 接受 .pdf，落盘标记 kind=pdf 并带坐标', async () => 
 })
 
 test('H2 getSourceBytes 返回 kind 与原始字节', async () => {
-  if (!existsSync(SAMPLE_BOOKMARK)) return
-  await withTemp(async () => {
+  await withTemp(async (dir) => {
+    const fixture = writeFixture(dir, 'sample.pdf', sampleBookmarked())
     const svc = new DocAnchorViewer({}, {})
-    const open = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+    const open = await svc.openDoc({ filePath: fixture })
     const b = await svc.getSourceBytes({ docId: open.doc.id })
     assert.equal(b.ok, true)
     assert.equal(b.kind, 'pdf')
-    assert.equal(b.size, readFileSync(SAMPLE_BOOKMARK).length)
+    assert.equal(b.size, readFileSync(fixture).length)
     assert.equal(Buffer.from(b.base64, 'base64').length, b.size, 'base64 往返字节一致')
 
     // 老端点继续可用
@@ -158,26 +225,21 @@ test('H3 PDF 与 docx 各自的体积上限独立', async () => {
   })
 })
 
-test('H4 docx 与 pdf 的标记机制完全共用', async () => {
-  if (!existsSync(SAMPLE_BOOKMARK)) return
-  await withTemp(async () => {
+test('H4 pdf 的标记机制与 docx 完全共用', async () => {
+  await withTemp(async (dir) => {
+    const fixture = writeFixture(dir, 'sample.pdf', sampleBookmarked())
     const svc = new DocAnchorViewer({}, {})
-    const r = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+    const r = await svc.openDoc({ filePath: fixture })
 
-    const m = await svc.setMarks({
+    const m = await svc.addMark({
       docId: r.doc.id,
-      marks: [
-        { text: '文档预处理后端接口', severity: 'P0', category: '接口', index: r.doc.outline?.[0]?.index },
-      ],
+      text: 'Overview A',
+      severity: 'P0',
+      category: '接口',
     })
-    // 不传 index 也要能按文字精确匹配
-    if (!m.ok) {
-      const m2 = await svc.addMark({ docId: r.doc.id, text: '文档预处理后端接口', severity: 'P0', category: '接口' })
-      assert.equal(m2.ok, true)
-      assert.equal(m2.mark.severity, 'P0')
-    } else {
-      assert.equal(m.marks[0].severity, 'P0')
-    }
+    assert.equal(m.ok, true, JSON.stringify(m))
+    assert.equal(m.mark.severity, 'P0')
+    assert.ok(m.mark.anchor?.index >= 0, '标记要带上锚点')
     const list = await svc.listMarks({ docId: r.doc.id })
     assert.equal(list.marks.length, 1)
   })
@@ -466,4 +528,37 @@ test('P14 真正的空串仍被跳过；纯空白行不产生幽灵段落', () =
   const lines = groupLines(items)
   assert.equal(lines.length, 1, '纯空白行 trim 后为空，不应成为段落')
   assert.equal(lines[0].text, '正文')
+})
+
+
+/* ------------------------------------------------------------------ */
+/* getDigest 大纲边界                                                  */
+/* ------------------------------------------------------------------ */
+
+test('P15 getDigest 对乱序/重复大纲排序去重，不产生空节（PR review）', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const paras = Array.from({ length: 15 }, (_, i) => ({
+      index: i, text: 'para' + i, norm: 'para' + i, heading: false, level: 0,
+    }))
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dtest', kind: 'pdf', path: 'x.pdf', title: 't',
+      size: 1, mtimeMs: 0, openedAt: '', stats: { paragraphs: 15, headings: 3 },
+      paragraphs: paras,
+      outline: [
+        { index: 10, title: 'Sec10', text: 'para10', norm: 'para10', level: 1, page: 1, occurrence: 0 },
+        { index: 0,  title: 'Sec0',  text: 'para0',  norm: 'para0',  level: 1, page: 1, occurrence: 0 },
+        { index: 10, title: 'Sec10dup', text: 'para10', norm: 'para10', level: 2, page: 1, occurrence: 0 },
+      ],
+      occurrence: {}, marks: [],
+    })
+    const r = await svc.getDigest({ docId: 'dtest' })
+    assert.equal(r.sections.length, 2, '乱序 [10,0] + 重复 10 应归并成 2 节')
+    assert.deepEqual(r.sections.map((s) => s.anchorIndex), [0, 10], '边界要按 index 升序去重')
+    assert.ok(r.sections.every((s) => s.text.length > 0), '不能有空节')
+    assert.ok(r.sections[0].text.includes('para1'))
+    assert.ok(r.sections[1].text.includes('para11'))
+    // 原 outline 供导航用，长度不变
+    assert.equal(r.outlineCount, 3)
+  })
 })
