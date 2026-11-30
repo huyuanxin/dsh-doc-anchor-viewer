@@ -197,12 +197,18 @@ test('H2 getSourceBytes 返回 kind 与原始字节', async () => {
     assert.equal(b.ok, true)
     assert.equal(b.kind, 'pdf')
     assert.equal(b.size, readFileSync(fixture).length)
-    assert.equal(Buffer.from(b.base64, 'base64').length, b.size, 'base64 往返字节一致')
+    // 二进制通道：返回 Uint8Array（无 base64 膨胀/字符串上限）
+    assert.ok(b.bytes instanceof Uint8Array, '要返回 Uint8Array 走 DSH 二进制通道')
+    assert.equal(b.bytes.length, b.size, '字节数一致')
+    assert.equal(Buffer.from(b.bytes).toString('base64'), readFileSync(fixture).toString('base64'), '字节内容一致')
+    // base64 默认不附（大文件会撑爆字符串），显式请求才给
+    assert.equal(b.base64, undefined, '默认不返回 base64')
 
     // 老端点继续可用
     const legacy = await svc.getDocxBytes({ docId: open.doc.id })
     assert.equal(legacy.ok, true)
     assert.equal(legacy.kind, 'pdf', '老端点也返回真实 kind，不会骗客户端')
+    assert.ok(legacy.bytes instanceof Uint8Array)
   })
 })
 
@@ -471,21 +477,20 @@ test('P12 有 filePath 时按真实扩展名判格式，title 不能覆盖（PR 
   const filePathPart = ternary.slice(0, ternary.indexOf(':'))
   assert.ok(!/title|fileName/.test(filePathPart), 'filePath 分支不能掺入 title/fileName')
 
-  // 行为验证：造一个 >docx 上限但 <pdf 上限的假文件，配误导性 title
+  // 行为验证：路径打开已无体积上限（大文件靠二进制通道），所以改用
+  // base64 上传路径来验证「格式按真实 filename 判、不被 title 覆盖」。
+  // 上传仍按 maxMb 限制（btoa/字符串有硬上限），且格式判定逻辑与路径一致。
   await withTemp(async (dir) => {
     const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 20 })
+    const b64 = Buffer.alloc(2 * 1024 * 1024, 0x25).toString('base64')
 
-    // 一个 2MB 的 PDF，起个不含扩展名的 title「Report」——以前会按 docx 1MB 拒绝
-    const pdfPath = join(dir, 'real.pdf')
-    writeFileSync(pdfPath, Buffer.alloc(2 * 1024 * 1024, 0x25)) // 内容无所谓，先测体积门槛
-    const r = await svc.openDoc({ filePath: pdfPath, title: 'Report' })
+    // PDF 字节 + 中性 title「Report」→ 按 pdf 上限 20MB，不该被 docx 1MB 拒绝
+    const r = await svc.openDoc({ base64: b64, fileName: 'real.pdf', title: 'Report' })
     assert.notEqual(r.error?.code, 'doc/file-too-large',
       'PDF 配中性 title 不该被 docx 上限拒绝：' + JSON.stringify(r.error))
 
-    // 一个 2MB 的 docx，起个 .pdf 结尾的 title——以前会拿到 PDF 的宽松上限
-    const docxPath = join(dir, 'real.docx')
-    writeFileSync(docxPath, Buffer.alloc(2 * 1024 * 1024, 0x25))
-    const r2 = await svc.openDoc({ filePath: docxPath, title: 'Report.pdf' })
+    // docx 字节 + 误导性 title「Report.pdf」→ 仍按 docx 的 1MB 上限拒绝
+    const r2 = await svc.openDoc({ base64: b64, fileName: 'real.docx', title: 'Report.pdf' })
     assert.equal(r2.error?.code, 'doc/file-too-large',
       'docx 不能被误导性 title 骗到 PDF 上限：' + JSON.stringify(r2.error))
   })
@@ -600,4 +605,40 @@ test('P17 PDF 测试完全自包含，不依赖开发者本机文件（PR review
   const fixture = makePdf({ pages: [[{ text: 'CI', x: 72, y: 700 }]] })
   assert.ok(fixture.length > 100, '夹具要是有效字节')
   assert.equal(fixture.subarray(0, 5).toString('latin1'), '%PDF-', '夹具是真正的 PDF')
+})
+
+
+/* ------------------------------------------------------------------ */
+/* 二进制传输通道                                                      */
+/* ------------------------------------------------------------------ */
+
+test('P18 getSourceBytes 返回 Uint8Array，不返回 base64（无一GB字符串上限）', async () => {
+  await withTemp(async (dir) => {
+    const fixture = writeFixture(dir, 'sample.pdf', sampleBookmarked())
+    const svc = new DocAnchorViewer({}, {})
+    const open = await svc.openDoc({ filePath: fixture })
+    const b = await svc.getSourceBytes({ docId: open.doc.id })
+    assert.ok(b.bytes instanceof Uint8Array, '主通道必须是 Uint8Array')
+    assert.equal(b.base64, undefined, '默认不生成 base64（大文件会超字符串上限）')
+    // 显式请求才给 base64，且有上限保护
+    const withB64 = await svc.getSourceBytes({ docId: open.doc.id, includeBase64: true })
+    assert.equal(typeof withB64.base64, 'string', '显式请求给 base64')
+  })
+})
+
+test('P19 openDoc 路径打开不受体积上限，base64 上传仍受限', async () => {
+  await withTemp(async (dir) => {
+    // 造一个 2MB 的假 pdf（内容无所谓，只测体积门槛）
+    const big = join(dir, 'big.pdf')
+    writeFileSync(big, Buffer.alloc(2 * 1024 * 1024, 0x25))
+    const svc = new DocAnchorViewer({}, { maxPdfMb: 1 })
+
+    // 路径打开：超过 maxPdfMb 也不该被体积拒绝（会解析失败，但不是 too-large）
+    const r = await svc.openDoc({ filePath: big })
+    assert.notEqual(r.error?.code, 'doc/file-too-large', '路径打开不受体积上限')
+
+    // base64 上传：仍受 maxPdfMb 限制
+    const r2 = await svc.openDoc({ base64: Buffer.alloc(2*1024*1024,0x25).toString('base64'), fileName: 'big.pdf' })
+    assert.equal(r2.error?.code, 'doc/file-too-large', 'base64 上传受限（btoa 有硬上限）')
+  })
 })

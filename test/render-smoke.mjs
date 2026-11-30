@@ -343,3 +343,19 @@ test('R9 docx 用 Worker 解析 + 分帧插入（大文件不冻结主线程）'
   assert.ok(src.includes('正在解析文档（后台）'), '解析阶段要有进度提示')
   assert.ok(src.includes('URL.revokeObjectURL(workerUrl)'), '卸载要释放 worker URL')
 })
+
+
+test('R10 bytesFromResult 处理二进制通道与各种回退形态', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('function bytesFromResult')
+  assert.ok(i > 0, '要有 bytesFromResult helper')
+  assert.ok(src.includes('instanceof Uint8Array'), '认得真实 Uint8Array')
+  assert.ok(src.includes('ArrayBuffer.isView'), '认得 TypedArray 视图')
+  assert.ok(src.includes('instanceof ArrayBuffer'), '认得裸 ArrayBuffer')
+  assert.ok(src.includes('atob(b)'), '认得 base64 字符串回退')
+  assert.ok(src.includes('typeof v.base64'), '认得 base64 字段回退')
+  assert.ok(src.includes('Object.keys(b).length'), '认得数字键对象回退（gateway 没走 multipart）')
+
+  // 两个渲染器都用 helper，不再自己 atob
+  assert.ok(!/const base64 = r\.value\?\.base64/.test(src), '不能再用旧的 base64 直取')
+})
