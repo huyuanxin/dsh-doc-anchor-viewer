@@ -5,11 +5,13 @@
 [![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-2ea44f.svg)](https://github.com/topics/dsh-plugin)
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/huyuanxin/dsh-doc-anchor-viewer)
 
-把 `.docx` 按 **Word 自己的版式**渲染出来，并把「大纲」与「自定义标记」做成可跳转的锚点：点左边、右边滚到位并闪一下高亮。Agent 也能用同一套锚点读原文，不必把整篇文档塞进上下文。
+把 `.docx` 与 `.pdf` 按**原版式**渲染出来，并把「大纲」与「自定义标记」做成可跳转的锚点：点左边、右边滚到位并闪一下高亮。Agent 也能用同一套锚点读原文，不必把整篇文档塞进上下文。
+
+两种格式共用同一套大纲、锚点、标记与工具接口——只是渲染器不同：docx 用 docx-preview，pdf 用 PDF.js。
 
 > Render a `.docx` with Word's own layout and turn its outline plus your own marks into jump targets — clickable for you in a panel, and readable by the agent through the `doc_viewer` tool.
 
-**这是一个通用工具，不绑定任何行业。** 标记的「严重程度」与「分类」都是**自由文本**：
+**这是一个通用工具，不绑定任何行业，也不绑定任何文件格式。** 标记的「严重程度」与「分类」都是**自由文本**：
 合同审阅可以写「高风险 / 付款条款」，病历批注可以写「危急值 / 检验结果」，代码评审可以写「P0 / 空指针」。
 内置的 `fatal/high/medium/low/info` 只是**推荐词汇**（面板自带中文标签），不是白名单。
 
@@ -149,7 +151,41 @@ doc_viewer action=set_marks  docId=d3f6... marks=[{text,note,index,norm,occurren
 
 写完后用户在面板「标记」页签里就能看到，点一条跳到对应段落。
 
-### 让 AI 评判某几段并打上锚点（通用）
+### PDF 支持
+
+PDF 走的是与 docx **同构**的管线，只是解析与渲染的库不同：
+
+| | docx | pdf |
+|---|---|---|
+| Host 解析 | ZIP + OOXML（word/document.xml） | PDF.js getTextContent |
+| 大纲来源 | 标题样式（含 basedOn 继承） | **书签优先**，无书签时按字号推断 |
+| 锚点 | 段落的归一化全文 | 段落的归一化全文 + **PDF 坐标**（x/y/w/h + 页码） |
+| 浏览器渲染 | docx-preview → HTML | PDF.js → 每页一个 canvas |
+
+**为什么 PDF 要多存坐标**：docx 的渲染结果里有 `<p>` 可以打 `data-anchor`；
+PDF 渲染出来是 canvas 位图，没有元素可打标。所以 Host 在解析时记下每段文字
+在 PDF 页面上的坐标，浏览器把 canvas 画出来后，在对应位置上盖一层透明的
+热区（`.dav-pdf-anchor`）。PDF 的坐标原点在左下、CSS 在左上，摆的时候要翻转 y。
+
+锚点定位逻辑与 docx 完全一致：**只做归一化全文精确匹配**，同文多处用
+occurrence 区分。实测多书签 PDF 的每条书签都锚到了**各自那一段**，
+而不是整页第一段（否则点了等于没点）。
+
+体积上限用独立的 `maxPdfMb`（默认 60MB，docx 是 30MB）——扫描件 PDF 通常大得多。
+
+### 构建
+
+改完 client.js 后要重新生成两个内联 bundle：
+
+```bash
+pnpm run build:client   # docx-preview + PDF.js（主线程 + worker 一起）
+```
+
+PDF.js 的 worker 也内联进了 client.js，运行时用 `new Blob([...])` 造出
+blob URL 再设给 `GlobalWorkerOptions.workerSrc`——插件没有静态资源目录，
+也不能依赖跨域 CDN。
+
+## 让 AI 评判某几段并打上锚点（通用）
 
 上面那条链路是「总结」，评判是它的近亲——**读若干段 → 给出判定 → 按判定落锚**。
 评判比总结多几个结构化字段，它们决定面板怎么显示：

@@ -199,10 +199,10 @@ test('A3 非法地址一律返回空串，不抛', () => {
 /* R：标签页注册结构                                                    */
 /* ------------------------------------------------------------------ */
 
-test('R1 标签页认得 *.docx，且用 extension 压过产品自带的 office 预览', () => {
+test('R1 标签页认得 *.docx 与 *.pdf，且用 extension 压过产品自带预览', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   const block = src.slice(src.indexOf('sidebarRightTabs.register({'), src.indexOf('}, \'docanchor:sidebar tab type\')'))
-  assert.ok(/patterns:\s*\['\*\.docx'\]/.test(block), '必须认领 *.docx')
+  assert.ok(/patterns:\s*\['\*\.docx',\s*'\*\.pdf'\]/.test(block), '必须认领 *.docx 与 *.pdf')
   assert.ok(/priority:\s*'extension'/.test(block), '必须用 extension 档，否则会被自带 office 预览抢走')
   assert.ok(/kind:\s*TAB_KIND/.test(block) || /kind:/.test(block), '必须声明 kind')
   assert.ok(/id:\s*TAB_ID/.test(block), '必须声明 id（body/title 的 key）')
@@ -219,7 +219,7 @@ test('R3 标签页有两种形态：已登记（带大纲）与未登记（只�
   const fn = src.slice(src.indexOf('function DocxTabPanel'), src.indexOf('function DocxTabTitle'))
   assert.ok(/showSide/.test(fn), '要按「有没有登记」决定是否显示大纲/标记区')
   assert.ok(/只做普通预览/.test(fn), '未登记时要明确说明只做预览')
-  assert.ok(/DocxView/.test(fn), '两种形态都复用同一个 Word 渲染器')
+  assert.ok(/DocView/.test(fn), '两种形态都复用同一个渲染器分派（docx/pdf）')
   assert.ok(/jumpTo/.test(fn) && /data-anchor/.test(fn), '已登记时仍要能点击跳转')
 })
 
