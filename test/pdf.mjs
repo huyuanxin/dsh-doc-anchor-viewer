@@ -739,3 +739,39 @@ test('P23 上传流式写失败 → 返回业务错误，不产生 unhandled str
     assert.equal(body.error.code, 'upload/write-failed')
   })
 })
+
+
+test('P24 重复上传相同内容 → 同一 docId，标记不丢（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const finalName = hash.digest')
+  const block = src.slice(i, i + 500)
+  assert.ok(block.includes('linkSync'), '必须用 linkSync 做原子去重')
+  assert.ok(block.includes("'EEXIST'"), 'EEXIST 时要保留原文件')
+  assert.ok(!/renameSync\(tmpPath, filePath\)/.test(block), '不能无条件 rename 覆盖')
+
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const fixture = sampleBookmarked()
+    const upload = async () => {
+      const stream = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(fixture)); c.close() } })
+      const req = new Request('http://localhost/api/doc-anchor/upload?name=same.pdf&title=same', {
+        method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+        body: stream, duplex: 'half',
+      })
+      const resp = await svc.handleUploadRequest(req)
+      assert.equal(resp.status, 200, '上传要成功')
+      return (await resp.json()).doc.id
+    }
+
+    const id1 = await upload()
+    // 用 addMark 带锚点标记（避免依赖 outline）
+    await svc.addMark({ docId: id1, text: 'Overview', severity: 'P0', category: '测试' })
+    const before = await svc.listMarks({ docId: id1 })
+    assert.equal(before.marks.length, 1)
+
+    const id2 = await upload()
+    assert.equal(id2, id1, '重复上传相同内容必须复用同一 docId')
+    const after = await svc.listMarks({ docId: id2 })
+    assert.equal(after.marks.length, 1, '标记不能丢')
+  })
+})
