@@ -9,3 +9,5 @@
         dataDir: ''
         # 单个 docx 的大小上限（MB）——预览要把整个文件 base64 送进浏览器。
         maxDocxMb: 30
+        # PDF 通常比 docx 大得多（扫描件动辄几十 MB），单独给一个上限。
+        maxPdfMb: 60

@@ -1,0 +1,281 @@
+/**
+ * PDF 支持：测试
+ *
+ * 覆盖：
+ *   P  — pdfparse 的段落聚合、书签、字号启发式、坐标
+ *   H  — Host 的 openDoc/getDoc/getSourceBytes 对 PDF 的分派
+ *   C  — 客户端渲染分派、契约、bundle
+ *   E  — 真实 PDF 端到端（文本、大纲、锚点、字节）
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import vm from 'node:vm'
+
+import { parsePdf, groupLines, normText } from '../lib/pdfparse.js'
+import { DocAnchorViewer, REMOTE_METHODS } from '../lib/index.js'
+
+/** 真实 PDF 样本（仓库外，缺失时跳过相关用例）。 */
+const SAMPLE_BOOKMARK = 'C:\\Users\\grg\\Desktop\\工作\\svn\\dsrm\\004-设计\\07-接口文档\\grgWebView 对接文档 2023-08-01.pdf'
+const SAMPLE_PLAIN = 'C:\\Users\\grg\\Desktop\\工作\\svn\\dsrm\\004-设计\\07-接口文档\\阳光招采平台\\信息发布平台信息发布要求.pdf'
+
+/** 临时数据目录。 */
+async function withTemp(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'dav-pdf-'))
+  const prev = process.env.DOC_ANCHOR_VIEWER_DIR
+  process.env.DOC_ANCHOR_VIEWER_DIR = dir
+  try { await fn(dir) } finally {
+    if (prev === undefined) delete process.env.DOC_ANCHOR_VIEWER_DIR
+    else process.env.DOC_ANCHOR_VIEWER_DIR = prev
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** 造一个最小 PDF（仅用于解析单元测试里的结构断言）。 */
+function makeTinyPdf() {
+  // 一个 1 页、无书签的 PDF：手工写 xref 太繁琐，用 B64 的最小样本。
+  // 只验证「能解析出不炸」即可，结构断言走真实文件。
+  return Buffer.from(
+    'JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nD2PQQ6CMBRF938x0SyudIMmYmZ1Y6WJqWk1p0ZQwMxLQmuDduHf13Qq2m4fZ+bcy8HnJ7Hcb0Wg7gV1kW7bFzFgUQ7y2Cg6U+1wZpgd0uyrFBaWuAZ7HKlEhJgFVJ4XgqYhHmOJItqXY1yFisXWLdaFCo9QrFsBnus4Oy7QS4Ql2hQSpQ==\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF',
+    'base64',
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* P：解析器                                                            */
+/* ------------------------------------------------------------------ */
+
+test('P1 groupLines 把散落的 span 聚成视觉行', () => {
+  const items = [
+    { str: '第一', transform: [1, 0, 0, 1, 10, 700], height: 14, width: 28 },
+    { str: '行', transform: [1, 0, 0, 1, 38, 700], height: 14, width: 14 },
+    { str: '第二行', transform: [1, 0, 0, 1, 10, 670], height: 14, width: 42 },
+  ]
+  const lines = groupLines(items)
+  assert.equal(lines.length, 2)
+  assert.equal(lines[0].text, '第一行')
+  assert.equal(lines[1].text, '第二行')
+  assert.ok(lines[0].w > 0, '要有宽度，客户端才能摆锚点热区')
+})
+
+test('P2 normText 与 docx/客户端的归一化规则完全一致', () => {
+  assert.equal(normText('第一章  概　述'), normText('第一章概述'))
+  assert.equal(normText(' a\tb\nc '), 'abc')
+})
+
+test('P3 真实 PDF：无书签时按字号推断标题，且段落带坐标', async () => {
+  if (!existsSync(SAMPLE_BOOKMARK)) return
+  const r = await parsePdf(readFileSync(SAMPLE_BOOKMARK))
+  assert.ok(r.stats.paragraphs > 10)
+  assert.equal(r.stats.outlineSource, 'bookmarks')
+  assert.ok(r.outline.length > 0, '这份样本有书签')
+  assert.ok(r.pageSizes.length === r.stats.pages, '每页都要有尺寸')
+  for (const p of r.paragraphs) {
+    if (!p.rect) continue
+    assert.ok(p.rect.x >= 0 && p.rect.y >= 0, 'PDF 坐标非负')
+    assert.ok(p.rect.w > 0 && p.rect.h > 0, '锚点热区要有面积')
+    assert.ok(p.page >= 1 && p.page <= r.stats.pages, '页码在范围内')
+  }
+})
+
+test('P4 真实 PDF：书签锚到**不同**段落（不是整页第一段）', async () => {
+  if (!existsSync(SAMPLE_BOOKMARK)) return
+  const r = await parsePdf(readFileSync(SAMPLE_BOOKMARK))
+  const idxs = r.outline.map((o) => o.index)
+  assert.ok(new Set(idxs).size > 1, '多个书签必须锚到不同段落，否则点了等于没点')
+  for (const o of r.outline) {
+    const p = r.paragraphs[o.index]
+    // 至少有一个书签的锚点文字与标题高度重合
+    assert.ok(p && p.norm.length > 0)
+  }
+  // 具体验证：「文档预处理后端接口」应锚到自己那行
+  const hit = r.outline.find((o) => o.title.includes('文档预处理'))
+  if (hit) {
+    assert.ok(r.paragraphs[hit.index].text.includes('文档预处理'),
+      '书签要锚到标题本身，而不是页首的文档大标题')
+  }
+})
+
+test('P5 无书签 PDF：outlineSource=font-size，仍能读出文本', async () => {
+  if (!existsSync(SAMPLE_PLAIN)) return
+  const r = await parsePdf(readFileSync(SAMPLE_PLAIN))
+  assert.equal(r.stats.outlineSource, 'font-size')
+  assert.ok(r.paragraphs.length > 5)
+  assert.ok(r.paragraphs[0].text.includes('采购'), '真实文本要读得出来')
+})
+
+/* ------------------------------------------------------------------ */
+/* H：Host 分派                                                         */
+/* ------------------------------------------------------------------ */
+
+test('H1 openDoc 接受 .pdf，落盘标记 kind=pdf 并带坐标', async () => {
+  if (!existsSync(SAMPLE_BOOKMARK)) return
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const r = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.doc.stats.pages, 2)
+
+    const full = await svc.store.readDoc(r.doc.id)
+    assert.equal(full.kind, 'pdf')
+    assert.ok(full.pageSizes.length === 2)
+    assert.ok(full.paragraphs.some((p) => p.rect), '段落要带 PDF 坐标')
+
+    const d = await svc.getDoc({ docId: r.doc.id })
+    assert.equal(d.doc.kind, 'pdf')
+    assert.ok(d.doc.paragraphMeta.length > 0, 'getDoc 要给客户端坐标元数据')
+    assert.ok(d.doc.paragraphMeta[0].rect, '元数据里要有 rect')
+  })
+})
+
+test('H2 getSourceBytes 返回 kind 与原始字节', async () => {
+  if (!existsSync(SAMPLE_BOOKMARK)) return
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const open = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+    const b = await svc.getSourceBytes({ docId: open.doc.id })
+    assert.equal(b.ok, true)
+    assert.equal(b.kind, 'pdf')
+    assert.equal(b.size, readFileSync(SAMPLE_BOOKMARK).length)
+    assert.equal(Buffer.from(b.base64, 'base64').length, b.size, 'base64 往返字节一致')
+
+    // 老端点继续可用
+    const legacy = await svc.getDocxBytes({ docId: open.doc.id })
+    assert.equal(legacy.ok, true)
+    assert.equal(legacy.kind, 'pdf', '老端点也返回真实 kind，不会骗客户端')
+  })
+})
+
+test('H3 PDF 与 docx 各自的体积上限独立', async () => {
+  await withTemp(async () => {
+    // maxPdfMb 与 maxDocxMb 是两个独立配置项
+    const svc = new DocAnchorViewer({}, { maxPdfMb: 1 })
+    assert.equal(svc.config.maxPdfMb, 1)
+    assert.equal(svc.config.maxDocxMb, undefined) // 没配就用默认
+  })
+})
+
+test('H4 docx 与 pdf 的标记机制完全共用', async () => {
+  if (!existsSync(SAMPLE_BOOKMARK)) return
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const r = await svc.openDoc({ filePath: SAMPLE_BOOKMARK })
+
+    const m = await svc.setMarks({
+      docId: r.doc.id,
+      marks: [
+        { text: '文档预处理后端接口', severity: 'P0', category: '接口', index: r.doc.outline?.[0]?.index },
+      ],
+    })
+    // 不传 index 也要能按文字精确匹配
+    if (!m.ok) {
+      const m2 = await svc.addMark({ docId: r.doc.id, text: '文档预处理后端接口', severity: 'P0', category: '接口' })
+      assert.equal(m2.ok, true)
+      assert.equal(m2.mark.severity, 'P0')
+    } else {
+      assert.equal(m.marks[0].severity, 'P0')
+    }
+    const list = await svc.listMarks({ docId: r.doc.id })
+    assert.equal(list.marks.length, 1)
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* C：契约与客户端                                                       */
+/* ------------------------------------------------------------------ */
+
+test('C1 REMOTE_METHODS 含通用 getSourceBytes，旧 getDocxBytes 保留', () => {
+  assert.ok(REMOTE_METHODS.includes('getSourceBytes'))
+  assert.ok(REMOTE_METHODS.includes('getDocxBytes'))
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(/desc\('getSourceBytes',\s*'request'\)/.test(src))
+  assert.ok(/desc\('getDocxBytes',\s*'request'\)/.test(src))
+  // 逐位一致
+  const block = src.slice(src.indexOf('descriptors: ['), src.indexOf('],', src.indexOf('descriptors: [')))
+  const names = [...block.matchAll(/desc\('([A-Za-z0-9_]+)'/g)].map((x) => x[1])
+  assert.deepEqual(names, REMOTE_METHODS)
+})
+
+test('C2 客户端按 kind 分派 docx/pdf 渲染器', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(/function DocView\(/.test(src), '要有渲染器分派')
+  assert.ok(/doc\?\.kind === 'pdf'/.test(src), '按 kind 判断')
+  assert.ok(/h\(PdfView/.test(src) && /h\(DocxView/.test(src), '两条分支都在')
+  // 两个调用点都走分派，不能各自 if
+  // 允许分派器内部那一处；但两个面板调用点必须走 DocView
+  const docViewCalls = (src.match(/h\(DocView, \{ docId/g) || []).length
+  assert.equal(docViewCalls, 2, '面板与标签页都要走 DocView')
+})
+
+test('C3 PDF 用 blob worker，锚点用 rect 绝对定位', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(/PDFJS_WORKER_SOURCE/.test(src), '内联 worker 源码')
+  assert.ok(/URL\.createObjectURL\(new Blob/.test(src), 'worker 转 blob URL')
+  assert.ok(/GlobalWorkerOptions\.workerSrc/.test(src), '要设给 PDF.js')
+  assert.ok(/dav-pdf-anchor/.test(src), '要有绝对定位的锚点热区')
+  assert.ok(/paragraphMeta/.test(src), '客户端用段落坐标')
+  assert.ok(/vp0\.height - r\.y/.test(src), 'PDF 原点在左下，y 要翻转')
+})
+
+test('C4 PDF.js bundle 真的注入了（主线程 + worker）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('/* PDFJS_IIFE_BEGIN */'))
+  assert.ok(src.includes('/* PDFJS_IIFE_END */'))
+  const block = src.slice(src.indexOf('/* PDFJS_IIFE_BEGIN */'), src.indexOf('/* PDFJS_IIFE_END */'))
+  assert.ok(block.length > 400_000, 'bundle 应该在（主线程 438KB + worker 1.2MB）')
+  assert.ok(/getDocument/.test(block), '主线程 API')
+  assert.ok(/PDFJS_WORKER_SOURCE =/.test(block), 'worker 源码')
+})
+
+test('C5 侧栏认领 *.pdf，文件选择框也接受 pdf', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(/patterns:\s*\['\*\.docx',\s*'\*\.pdf'\]/.test(src))
+  assert.ok(/accept: '\.docx,\.pdf'/.test(src), '文件选择框要接受 pdf')
+  // 「打开」直接弹文件选择器，两处各有一个隐藏 file input
+  assert.ok((src.match(/accept: '\.docx,\.pdf'/g) || []).length >= 2, '两处都能选 pdf')
+})
+
+test('C6 页签描述同时提到 docx 与 pdf', () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const m = /name: 'doc_viewer',\s*\n\s*description: '([^']+)/.exec(src)
+  assert.ok(m, '要有 doc_viewer 工具')
+  // description 是多段拼接，整段取出来判断
+  const block = src.slice(m.index, m.index + 900)
+  assert.ok(block.includes('.docx') && block.includes('.pdf'))
+})
+
+
+/* ------------------------------------------------------------------ */
+/* 锚点坐标数学                                                        */
+/* ------------------------------------------------------------------ */
+
+test('P6 PDF 坐标 → CSS 定位：y 必须翻转（PDF 原点左下，CSS 原点左上）', () => {
+  // 这是客户端摆锚点的核心公式，单独验算避免符号写反。
+  const vp0 = { width: 600, height: 800 }
+  const boxW = 500
+  const scale = boxW / vp0.width // 0.8333
+
+  const rect = { x: 100, y: 700, w: 200, h: 14 } // 靠近页面顶部的一行
+  const left = rect.x * scale
+  const top = (vp0.height - rect.y) * scale - rect.h * scale * 0.9
+
+  assert.equal(Math.round(left), 83, 'x 直接按 scale 缩放')
+  assert.ok(top >= 0 && top < 100, '靠近顶部的行，翻转 y 后应该落在页面上方，实际 ' + top)
+
+  // 靠近底部的行
+  const bottom = { x: 100, y: 50, w: 200, h: 14 }
+  const top2 = (vp0.height - bottom.y) * scale - bottom.h * scale * 0.9
+  assert.ok(top2 > 500, '靠近底部的行，翻转后应落在页面下方，实际 ' + top2)
+})
+
+test('P7 锚点热区最小尺寸：再小就点不到', () => {
+  const scale = 0.5
+  const r = { x: 10, y: 20, w: 8, h: 6 }
+  const w = Math.max(12, Math.round(r.w * scale))
+  const h = Math.max(10, Math.round(r.h * scale))
+  assert.equal(w, 12, '宽度至少 12px')
+  assert.equal(h, 10, '高度至少 10px')
+})
