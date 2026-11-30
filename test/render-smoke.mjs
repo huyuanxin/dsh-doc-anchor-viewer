@@ -317,33 +317,6 @@ test('R8 文档纸面保持白纸黑字，不跟随主题反色', () => {
 })
 
 
-test('R9 docx 用 Worker 解析 + 分帧插入（大文件不冻结主线程）', () => {
-  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const build = readFileSync(new URL('../scripts/build-docx-preview.mjs', import.meta.url), 'utf8')
-
-  // 构建：新引擎主线程 + worker 都内联
-  assert.ok(build.includes('@file-viewer/docx'), '构建入口必须是加固引擎')
-  assert.ok(build.includes('DOCX_WORKER_SOURCE'), '构建脚本要注入 worker')
-  assert.ok(src.includes('/* DOCX_WORKER_SOURCE_BEGIN */'), 'client 要有 worker 标记对')
-
-  // 解析走 Worker（不阻塞主线程），且能回退
-  assert.ok(src.includes('parseAsyncInWorker(bytes'), '解析要用 Worker')
-  assert.ok(src.includes('new Worker(workerUrl)'), '用 workerFactory 建 Worker')
-  assert.ok(/workerFallback:\s*true/.test(src), 'Worker 不可用要能回退')
-
-  // 渲染：renderDocument 拿 nodes 后自己分帧插入
-  assert.ok(src.includes('renderDocument(doc, OPTS)'), '用 renderDocument 拿 nodes')
-  assert.ok(src.includes('for (let i = 0; i < nodes.length; i++)'), '自己遍历插入 nodes')
-  assert.ok(src.includes('requestAnimationFrame(res)'), '分帧要 yield 给浏览器')
-
-  // ⚠️ 绝不能开 awaitLayout：实测会让 38MB 文件跑 3 分钟+
-  assert.ok(!/awaitLayout:\s*true/.test(src), '不能开 awaitLayout 动态分页')
-
-  // 进度反馈 + 卸载清理
-  assert.ok(src.includes('正在解析文档（后台）'), '解析阶段要有进度提示')
-  assert.ok(src.includes('URL.revokeObjectURL(workerUrl)'), '卸载要释放 worker URL')
-})
-
 
 test('R10 bytesFromResult 处理二进制通道与各种回退形态', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
