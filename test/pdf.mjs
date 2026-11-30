@@ -545,6 +545,10 @@ test('P15 getDigest 对乱序/重复大纲排序去重，不产生空节（PR re
     const r = await svc.getDigest({ docId: 'dtest' })
     assert.equal(r.sections.length, 2, '乱序 [10,0] + 重复 10 应归并成 2 节')
     assert.deepEqual(r.sections.map((s) => s.anchorIndex), [0, 10], '边界要按 index 升序去重')
+    // review 还要求「keeping each heading paired with its boundary」：
+    // 排序后标题/层级必须跟着自己的边界走，不能 boundary=0 却挂 Sec10
+    assert.deepEqual(r.sections.map((s) => s.title), ['Sec0', 'Sec10'], '标题要与边界配对')
+    assert.deepEqual(r.sections.map((s) => s.level), [1, 1], '层级要与边界配对')
     assert.ok(r.sections.every((s) => s.text.length > 0), '不能有空节')
     assert.ok(r.sections[0].text.includes('para1'))
     assert.ok(r.sections[1].text.includes('para11'))
