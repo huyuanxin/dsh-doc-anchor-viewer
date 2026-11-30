@@ -438,3 +438,32 @@ test('P12 有 filePath 时按真实扩展名判格式，title 不能覆盖（PR 
       'docx 不能被误导性 title 骗到 PDF 上限：' + JSON.stringify(r2.error))
   })
 })
+
+
+/* ------------------------------------------------------------------ */
+/* 空白 span 是词分隔符                                                */
+/* ------------------------------------------------------------------ */
+
+test('P13 纯空白文本项保留为词间分隔符（PR review）', () => {
+  // review 原话：groupLines 把 "Hello", " ", "world" 拼成 "Helloworld"
+  const items = [
+    { str: 'Hello', transform: [1,0,0,1,10,700], height: 12, width: 36 },
+    { str: ' ',     transform: [1,0,0,1,46,700], height: 12, width: 4 },
+    { str: 'world', transform: [1,0,0,1,50,700], height: 12, width: 36 },
+  ]
+  const lines = groupLines(items)
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].text, 'Hello world', '原文必须保留词间空格')
+  assert.equal(normText(lines[0].text), 'Helloworld', '归一化时才去空白，与 docx 一致')
+})
+
+test('P14 真正的空串仍被跳过；纯空白行不产生幽灵段落', () => {
+  const items = [
+    { str: '', transform: [1,0,0,1,10,700], height: 12 },
+    { str: '   ', transform: [1,0,0,1,10,670], height: 12 },
+    { str: '正文', transform: [1,0,0,1,10,640], height: 12 },
+  ]
+  const lines = groupLines(items)
+  assert.equal(lines.length, 1, '纯空白行 trim 后为空，不应成为段落')
+  assert.equal(lines[0].text, '正文')
+})
