@@ -124,5 +124,8 @@ test('C8 客户端不发无参方法的参数（wire 与 Host 形参数量必须
   // 带参方法必须传 { request: ... }
   const withArg = [...src.matchAll(/callRemote\(remoteRef\.current,\s*'([A-Za-z0-9_]+)',\s*\{\s*request/g)].map((m) => m[1])
   assert.ok(withArg.includes('getDocxBytes'), 'getDocxBytes 必须带 request')
-  assert.ok(withArg.includes('openDoc'), 'openDoc 必须带 request')
+  // openDoc 现在由面板的二进制上传路由调用（HTTP POST），client 不再直接调 Remote openDoc。
+  // 仍出现的 openDoc 调用（若有）必须带 request。
+  const openDocCalls = [...src.matchAll(/callRemote\(remoteRef\.current,\s*'openDoc'/g)].length
+  if (openDocCalls > 0) assert.ok(withArg.includes('openDoc'), 'openDoc 必须带 request')
 })

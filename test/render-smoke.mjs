@@ -361,7 +361,7 @@ test('R10 bytesFromResult 处理二进制通道与各种回退形态', () => {
 })
 
 
-test('R11 onPickFile 二进制上传，带 base64 回退', () => {
+test('R11 onPickFile 只走二进制上传，失败明确报错', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   const i = src.indexOf('const onPickFile')
   const fn = src.slice(i, src.indexOf('}, [afterOpen])', i))
@@ -370,5 +370,7 @@ test('R11 onPickFile 二进制上传，带 base64 回退', () => {
   assert.ok(fn.includes('__DSH_TRANSPORT__'), '要用 DSH transport carrier')
   assert.ok(fn.includes('XMLHttpRequest'), '无 carrier 时回退 XHR')
   assert.ok(fn.includes('body: file'), 'body 直接是 File，不做 base64')
-  assert.ok(fn.includes('callRemote(remoteRef.current, \'openDoc\''), '路由失败要回退 base64')
+  assert.ok(fn.includes('二进制上传失败：'), '路由失败要明确报错')
+  assert.ok(!fn.includes('btoa('), '不再有 base64 回退')
+  assert.ok(!fn.includes("'openDoc'"), 'client 不再调 Remote openDoc')
 })

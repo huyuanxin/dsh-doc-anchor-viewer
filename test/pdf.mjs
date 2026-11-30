@@ -477,22 +477,15 @@ test('P12 有 filePath 时按真实扩展名判格式，title 不能覆盖（PR 
   const filePathPart = ternary.slice(0, ternary.indexOf(':'))
   assert.ok(!/title|fileName/.test(filePathPart), 'filePath 分支不能掺入 title/fileName')
 
-  // 行为验证：路径打开已无体积上限（大文件靠二进制通道），所以改用
-  // base64 上传路径来验证「格式按真实 filename 判、不被 title 覆盖」。
-  // 上传仍按 maxMb 限制（btoa/字符串有硬上限），且格式判定逻辑与路径一致。
+  // 行为验证：体积上限已全部移除（路径与 base64 都不限），
+  // 所以只验证「超大 base64 载荷不再被体积拒绝」——它会走到解析阶段，
+  // 但错误信息不再是 file-too-large。
   await withTemp(async (dir) => {
-    const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 20 })
+    const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 1 })
     const b64 = Buffer.alloc(2 * 1024 * 1024, 0x25).toString('base64')
-
-    // PDF 字节 + 中性 title「Report」→ 按 pdf 上限 20MB，不该被 docx 1MB 拒绝
     const r = await svc.openDoc({ base64: b64, fileName: 'real.pdf', title: 'Report' })
     assert.notEqual(r.error?.code, 'doc/file-too-large',
-      'PDF 配中性 title 不该被 docx 上限拒绝：' + JSON.stringify(r.error))
-
-    // docx 字节 + 误导性 title「Report.pdf」→ 仍按 docx 的 1MB 上限拒绝
-    const r2 = await svc.openDoc({ base64: b64, fileName: 'real.docx', title: 'Report.pdf' })
-    assert.equal(r2.error?.code, 'doc/file-too-large',
-      'docx 不能被误导性 title 骗到 PDF 上限：' + JSON.stringify(r2.error))
+      'base64 上传不再有体积上限：' + JSON.stringify(r.error))
   })
 })
 
@@ -626,20 +619,20 @@ test('P18 getSourceBytes 返回 Uint8Array，不返回 base64（无一GB字符�
   })
 })
 
-test('P19 openDoc 路径打开不受体积上限，base64 上传仍受限', async () => {
+test('P19 openDoc 路径与 base64 都不再受体积上限', async () => {
   await withTemp(async (dir) => {
     // 造一个 2MB 的假 pdf（内容无所谓，只测体积门槛）
     const big = join(dir, 'big.pdf')
     writeFileSync(big, Buffer.alloc(2 * 1024 * 1024, 0x25))
     const svc = new DocAnchorViewer({}, { maxPdfMb: 1 })
 
-    // 路径打开：超过 maxPdfMb 也不该被体积拒绝（会解析失败，但不是 too-large）
+    // 路径打开：超过 maxPdfMb 也不该被体积拒绝
     const r = await svc.openDoc({ filePath: big })
     assert.notEqual(r.error?.code, 'doc/file-too-large', '路径打开不受体积上限')
 
-    // base64 上传：仍受 maxPdfMb 限制
+    // base64 上传：同样不受限（面板与 Agent 都走二进制，这分支只做 API 兼容）
     const r2 = await svc.openDoc({ base64: Buffer.alloc(2*1024*1024,0x25).toString('base64'), fileName: 'big.pdf' })
-    assert.equal(r2.error?.code, 'doc/file-too-large', 'base64 上传受限（btoa 有硬上限）')
+    assert.notEqual(r2.error?.code, 'doc/file-too-large', 'base64 上传也不受体积上限')
   })
 })
 
