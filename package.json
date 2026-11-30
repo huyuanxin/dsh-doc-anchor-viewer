@@ -58,6 +58,7 @@
     }
   },
   "dependencies": {
+    "@file-viewer/docx": "^0.3.43",
     "docx-preview": "^0.4.1",
     "pdfjs-dist": "^6.5.438"
   },
