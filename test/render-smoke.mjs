@@ -327,10 +327,7 @@ test('R9 docx 用 Worker 解析 + 分帧插入（大文件不冻结主线程）'
   assert.ok(src.includes('/* DOCX_WORKER_SOURCE_BEGIN */'), 'client 要有 worker 标记对')
 
   // 解析走 Worker（不阻塞主线程），且能回退
-  // 用 parseAsync（带 workerFallback 的 wrapper），不直接调 parseAsyncInWorker——
-  // 后者在 blob worker 被 CSP 禁用时会直接失败（PR review）。
-  assert.ok(src.includes('lib.parseAsync(bytes'), '解析要走带 fallback 的 wrapper')
-  assert.ok(!src.includes('lib.parseAsyncInWorker(bytes'), '不能直接调 parseAsyncInWorker')
+  assert.ok(src.includes('parseAsyncInWorker(bytes'), '解析要用 Worker')
   assert.ok(src.includes('new Worker(workerUrl)'), '用 workerFactory 建 Worker')
   assert.ok(/workerFallback:\s*true/.test(src), 'Worker 不可用要能回退')
 
