@@ -240,3 +240,78 @@ test('R5 换文档时重建渲染，不残留上一篇', () => {
   assert.ok(/key:\s*docId/.test(src), 'DocxView 必须用 docId 作 key，否则换文档会复用旧 DOM')
   assert.ok(/host\.innerHTML = ''/.test(src), '渲染前要清空挂载点')
 })
+
+
+test('R6 「打开」按钮直接弹文件选择器，无展开输入区', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('function DocxTabPanel'))
+
+  // 打开按钮直接 click 文件输入框（空态 + 正常态各一处）
+  assert.ok((panel.match(/fileRef\.current && fileRef\.current\.click\(\)/g) || []).length === 2,
+    '空态与正常态的「打开」都要直接弹文件选择器')
+
+  // 输入区相关状态彻底移除
+  assert.ok(!/openPane/.test(panel), '不应再有 openPane 展开状态')
+  assert.ok(!/setFilePath/.test(panel), '不应再有路径输入状态')
+  assert.ok(!/onOpenPath/.test(panel), '不应再有按路径打开的回调')
+
+  // 隐藏的 file input 接受两种格式
+  assert.ok((panel.match(/accept: '\.docx,\.pdf'/g) || []).length === 2,
+    '空态与正常态各有一个隐藏 file input')
+})
+
+
+test('R7 CSS 只用 DSH 真实存在的 --dsw-alias token（错名会永远走 fallback）', async () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const CSS = `')
+  const j = src.indexOf('`', i + 14)
+  const css = src.slice(i, j)
+
+  // 我最初用了一整套不存在的名字（bg-1/text-1/border-1/accent...），
+  // 结果 var() 永远走硬编码 fallback，浅色主题下也是深色。钉死正确名字。
+  const used = [...css.matchAll(/var\(--dsw-alias-[a-z0-9-]+/g)].map((m) => m[0].slice(4))
+  assert.ok(used.length > 20, '应该大量使用主题 token，实际 ' + used.length)
+
+  // 这些是**真实存在**的 token（从 dsh-client-ui-theme 的 stylesheet 核对过）
+  const real = new Set([
+    'bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-layer-3',
+    'border-l1', 'border-l2', 'border-l3', 'border-selected',
+    'label-primary', 'label-secondary', 'label-tertiary', 'label-dimmed',
+    'label-primary-bluish', 'brand-primary', 'link',
+    'interactive-bg-hover-accent',
+    'state-error-primary', 'state-error-secondary',
+    'state-warn-primary', 'state-warn-label', 'state-warn-tertiary',
+  ])
+  const bogus = used.filter((t) => !real.has(t.replace('--dsw-alias-', '')))
+  assert.deepEqual(bogus, [], '出现了 DSH 不存在的 token：' + bogus.join(', '))
+
+  // 具体几个曾经的错名必须消失
+  for (const bad of ['bg-0', 'bg-1', 'bg-2', 'bg-3', 'text-1', 'text-2', 'text-3', 'text-4',
+    'border-1', 'border-2', 'border-3', '--dsw-alias-accent', 'info-bg']) {
+    assert.ok(!css.includes('--dsw-alias-' + bad), '不应再出现错名 ' + bad)
+  }
+})
+
+
+test('R8 文档纸面保持白纸黑字，不跟随主题反色', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const CSS = `')
+  const j = src.indexOf('`', i + 14)
+  const css = src.slice(i, j)
+
+  // 实测深色下把纸翻成黑纸不好看，已恢复：不能有反色规则
+  assert.ok(!/filter:invert\(1\)/.test(css), '不能有纸面反色')
+  assert.ok(!/data-ds-dark-theme/.test(css), '文档区域不该按深色主题变色')
+  assert.ok(!/dav-paper/.test(css), '纸面变量已移除')
+
+  // 桌面与纸面固定为浅灰 + 白
+  assert.ok(/\.dav-body\{flex:1 1 auto;min-height:0;overflow:auto;background:#e9ebef\}/.test(css))
+  assert.ok(/\.dav-render\{background:#e9ebef/.test(css))
+  assert.ok(/section\.docx\{background:#fff/.test(css))
+  assert.ok(/\.dav-pdf\{background:#525659/.test(css))
+  assert.ok(/\.dav-pdf-page\{position:relative;background:#fff/.test(css))
+
+  // 但**界面 chrome**仍必须跟随主题（上一轮修好的，不能被这次回退带走）
+  assert.ok(/var\(--dsw-alias-bg-base/.test(css), '界面背景仍要用主题 token')
+  assert.ok(/var\(--dsw-alias-brand-primary/.test(css), '强调色仍要用主题 token')
+})

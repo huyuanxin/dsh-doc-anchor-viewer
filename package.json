@@ -1,8 +1,8 @@
 {
   "name": "dsh-doc-anchor-viewer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
-  "description": "文档锚点视图：用 docx-preview 按 Word 版式渲染 docx，并把大纲/自定义锚点做成可跳转的定位点，供任意会话复用。",
+  "description": "文档锚点视图：用 docx-preview / PDF.js 按原版式渲染 docx 与 pdf，并把大纲/自定义锚点做成可跳转的定位点，供任意会话复用。",
   "icon": "./icon.svg",
   "license": "MIT",
   "author": {
@@ -23,6 +23,7 @@
     "deepseek-harness",
     "docx",
     "word",
+    "pdf",
     "anchor",
     "outline",
     "document-review",
@@ -43,8 +44,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "build:client": "node scripts/build-docx-preview.mjs",
-    "test": "node --test test/run.mjs test/client-load.mjs test/render-smoke.mjs test/summary.mjs test/judge.mjs test/jump.mjs test/sidebar-tab.mjs test/zip.mjs"
+    "build:client": "node scripts/build-docx-preview.mjs && node scripts/build-pdfjs.mjs",
+    "build:docx": "node scripts/build-docx-preview.mjs",
+    "build:pdf": "node scripts/build-pdfjs.mjs",
+    "test": "node --test test/run.mjs test/client-load.mjs test/render-smoke.mjs test/summary.mjs test/judge.mjs test/jump.mjs test/sidebar-tab.mjs test/zip.mjs test/pdf.mjs"
   },
   "dsh": {
     "bundle": {
@@ -55,7 +58,8 @@
     }
   },
   "dependencies": {
-    "docx-preview": "^0.4.1"
+    "docx-preview": "^0.4.1",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
