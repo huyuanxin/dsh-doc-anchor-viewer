@@ -396,3 +396,19 @@ test('R12 docx 用旧引擎兼容渲染选项，避免浮动对象错位', () =>
     assert.ok(new RegExp(kw + ':\\s*' + val).test(opts), kw + ' 必须为 ' + val)
   }
 })
+
+
+test('R14 每次渲染前/卸载时 dispose 引擎全局状态（偶发空表格）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('function DocxView')
+  const fn = src.slice(i, i + 2000)
+  // dispose 必须在 innerHTML='' 之前（否则找不到旧 root，Map 累积）
+  const dispose = fn.indexOf('disposeRenderedDocument')
+  const clear = fn.indexOf('host.innerHTML')
+  assert.ok(dispose >= 0, '渲染前要 dispose')
+  assert.ok(dispose < clear, 'dispose 必须在清空 host 之前')
+
+  // 卸载 cleanup 里也要 dispose
+  const cleanup = src.slice(src.indexOf('return () => {', i), src.indexOf('}, [docId])', i))
+  assert.ok(cleanup.includes('disposeRenderedDocument'), '卸载时要 dispose')
+})
