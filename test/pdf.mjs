@@ -307,3 +307,38 @@ test('P8 canvas 后备像素与 render viewport 必须同倍率放大（DPR 一�
   assert.ok(!/dpr/.test(anchors), '锚点定位不能掺入 DPR')
   assert.ok(/r\.x \* scale/.test(anchors), '锚点用逻辑 scale')
 })
+
+
+/* ------------------------------------------------------------------ */
+/* 标记当前段落（docx + PDF）                                          */
+/* ------------------------------------------------------------------ */
+
+test('P9 「标记当前段落」同时支持 docx 的 p 与 PDF 的空 div 热区', () => {
+  // PR review 抓到：PDF 锚点是空 div，两个 mark handler 只查 p[data-anchor]
+  // 并读 textContent → PDF 永远提示「没有可标记的段落」。
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+  // 不能再有只查 p 的写法
+  assert.ok(!/querySelectorAll\('p\[data-anchor\]'\)/.test(src),
+    '不能只查 p[data-anchor]，PDF 热区是 div')
+
+  // 必须有统一 helper，且同时认得两种形态
+  const i = src.indexOf('function anchorNearestCenter')
+  assert.ok(i > 0, '要有 anchorNearestCenter helper')
+  const fn = src.slice(i, src.indexOf('/* =====', i))
+  assert.ok(/querySelectorAll\('\[data-anchor\]'\)/.test(fn), '要查所有带 data-anchor 的元素')
+  assert.ok(/tagName === 'P'/.test(fn), '要认 docx 的 p')
+  assert.ok(/dav-pdf-anchor/.test(fn), '要认 PDF 热区')
+
+  // 文字来源：textContent → title → paragraphMeta（PDF 空 div 的后两条路）
+  assert.ok(/getAttribute\('title'\)/.test(fn), 'PDF 热区的 title 要作为文字来源')
+  assert.ok(/paragraphMeta/.test(fn), '最终回退到 Host 的 paragraphMeta')
+  assert.ok(/doc\?\.kind === 'pdf'/.test(fn), '回退只在 PDF 时走')
+
+  // 两个面板的 handler 都用这个 helper
+  const calls = (src.match(/anchorNearestCenter\(bodyRef\.current, doc\)/g) || []).length
+  assert.equal(calls, 2, '主面板与侧栏标签页都要用 helper，实际 ' + calls)
+
+  // PDF 原文取自 paragraphMeta，按 data-anchor 的 index 找
+  assert.ok(/p\.index === idx/.test(fn), '按锚点 index 定位到对应段落元数据')
+})
