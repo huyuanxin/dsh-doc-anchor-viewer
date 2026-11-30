@@ -89,16 +89,6 @@ async function withTemp(fn) {
   }
 }
 
-/** 造一个最小 PDF（仅用于解析单元测试里的结构断言）。 */
-function makeTinyPdf() {
-  // 一个 1 页、无书签的 PDF：手工写 xref 太繁琐，用 B64 的最小样本。
-  // 只验证「能解析出不炸」即可，结构断言走真实文件。
-  return Buffer.from(
-    'JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nD2PQQ6CMBRF938x0SyudIMmYmZ1Y6WJqWk1p0ZQwMxLQmuDduHf13Qq2m4fZ+bcy8HnJ7Hcb0Wg7gV1kW7bFzFgUQ7y2Cg6U+1wZpgd0uyrFBaWuAZ7HKlEhJgFVJ4XgqYhHmOJItqXY1yFisXWLdaFCo9QrFsBnus4Oy7QS4Ql2hQSpQ==\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF',
-    'base64',
-  )
-}
-
 /* ------------------------------------------------------------------ */
 /* P：解析器                                                            */
 /* ------------------------------------------------------------------ */
@@ -561,4 +551,29 @@ test('P15 getDigest 对乱序/重复大纲排序去重，不产生空节（PR re
     // 原 outline 供导航用，长度不变
     assert.equal(r.outlineCount, 3)
   })
+})
+
+
+test('P16 书签递归不受深度限制：4 级全保留，层级准确（PR review）', async () => {
+  // review 原文：traversal stops at immediate child bookmarks，
+  // 三级及更深全丢。这里专门造 4 层深，钉死递归。
+  const buf = makePdf({
+    pages: [[
+      { text: 'L1', x: 72, y: 760, size: 20 },
+      { text: 'L2', x: 72, y: 720, size: 18 },
+      { text: 'L3', x: 72, y: 680, size: 16 },
+      { text: 'L4', x: 72, y: 640, size: 14 },
+    ]],
+    outlines: [{ title: 'L1', page: 1, x: 72, y: 760, items: [
+      { title: 'L2', page: 1, x: 72, y: 720, items: [
+        { title: 'L3', page: 1, x: 72, y: 680, items: [
+          { title: 'L4', page: 1, x: 72, y: 640 },
+        ] },
+      ] },
+    ] }],
+  })
+  const r = await parsePdf(buf)
+  assert.equal(r.outline.length, 4, '4 层书签一条都不能丢')
+  assert.deepEqual(r.outline.map((o) => o.title), ['L1', 'L2', 'L3', 'L4'])
+  assert.deepEqual(r.outline.map((o) => o.level), [1, 2, 3, 4], '层级要逐级递增')
 })
