@@ -217,7 +217,7 @@ test('C3 PDF 用 blob worker，锚点用 rect 绝对定位', () => {
   assert.ok(/GlobalWorkerOptions\.workerSrc/.test(src), '要设给 PDF.js')
   assert.ok(/dav-pdf-anchor/.test(src), '要有绝对定位的锚点热区')
   assert.ok(/paragraphMeta/.test(src), '客户端用段落坐标')
-  assert.ok(/vp0\.height - r\.y/.test(src), 'PDF 原点在左下，y 要翻转')
+  assert.ok(/vp\.transform/.test(src), 'PDF 坐标要过 viewport.transform（含旋转/CropBox）')
 })
 
 test('C4 PDF.js bundle 真的注入了（主线程 + worker）', () => {
@@ -305,7 +305,7 @@ test('P8 canvas 后备像素与 render viewport 必须同倍率放大（DPR 一�
   // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外
   const anchors = src.slice(src.indexOf('const r = p.rect'), src.indexOf('host.appendChild(pageEl)'))
   assert.ok(!/dpr/.test(anchors), '锚点定位不能掺入 DPR')
-  assert.ok(/r\.x \* scale/.test(anchors), '锚点用逻辑 scale')
+  assert.ok(/vp\.transform/.test(src), '锚点用 viewport.transform 投影')
 })
 
 
@@ -341,4 +341,62 @@ test('P9 「标记当前段落」同时支持 docx 的 p 与 PDF 的空 div 热�
 
   // PDF 原文取自 paragraphMeta，按 data-anchor 的 index 找
   assert.ok(/p\.index === idx/.test(fn), '按锚点 index 定位到对应段落元数据')
+})
+
+
+/* ------------------------------------------------------------------ */
+/* 旋转页 / CropBox 的锚点投影                                         */
+/* ------------------------------------------------------------------ */
+
+test('P10 锚点通过 viewport.transform 投影，而不是裸 scale + 翻 y', () => {
+  // PR review 抓到：旋转页或 CropBox 非零原点时，
+  // 只做 x*scale + (H-y)*scale 会把锚点放错位置。
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const t = vp.transform')
+  assert.ok(i > 0, '必须取 viewport.transform')
+  const block = src.slice(i, i + 1200)
+
+  assert.ok(/const project = \(x, y\) => \(\{/.test(block), '要有投影函数')
+  assert.ok(/t\[0\] \* x \+ t\[2\] \* y \+ t\[4\]/.test(block), 'vx 用 transform 前三个分量')
+  assert.ok(/t\[1\] \* x \+ t\[3\] \* y \+ t\[5\]/.test(block), 'vy 用 transform 后三个分量')
+
+  // 两个角都要投影，再用 min/max 得包围盒（旋转后 x/y 意义互换）
+  assert.ok(/project\(r\.x, r\.y\)/.test(block))
+  assert.ok(/project\(r\.x \+ r\.w, r\.y - r\.h\)/.test(block))
+  assert.ok(/Math\.min\(c1\.x, c2\.x\)/.test(block), '要用包围盒')
+
+  // 不能再有旧的裸公式
+  assert.ok(!/r\.x \* scale/.test(block), '不能有只按 scale 缩放的旧写法')
+  assert.ok(!/vp0\.height - r\.y/.test(block), '不能有只翻 y 的旧写法')
+})
+
+test('P11 transform 投影数学：旋转与 CropBox 偏移都正确', () => {
+  const project = (t, x, y) => ({ x: t[0]*x + t[2]*y + t[4], y: t[1]*x + t[3]*y + t[5] })
+  const box = (t, r) => {
+    const a = project(t, r.x, r.y)
+    const b = project(t, r.x + r.w, r.y - r.h)
+    return { left: Math.min(a.x,b.x), top: Math.min(a.y,b.y), w: Math.abs(b.x-a.x), h: Math.abs(b.y-a.y) }
+  }
+  const r = { x: 100, y: 700, w: 200, h: 14 }
+
+  // 未旋转（从真实 PDF 读到的 transform）
+  const t0 = [1,0,0,-1,0,792]
+  const b0 = box(t0, r)
+  assert.equal(b0.left, 100)
+  assert.equal(b0.top, 92)
+  assert.equal(b0.w, 200)
+  assert.equal(b0.h, 14)
+
+  // 旋转 90°：横向文字变成竖向，包围盒 14×200
+  const t90 = [0,1,1,0,0,0]
+  const b90 = box(t90, r)
+  assert.equal(b90.left, 686)
+  assert.equal(b90.top, 100)
+  assert.equal(b90.w, 14, '旋转后宽度是原行高')
+  assert.equal(b90.h, 200, '旋转后高度是原行宽')
+
+  // CropBox 原点偏移 (e,f) 必须被带入
+  const tc = [1,0,0,-1,50,30]
+  assert.equal(box(tc, r).left, 150, 'x 偏移 +50')
+  assert.equal(box(tc, r).top, -670, 'y 偏移 +30')
 })
