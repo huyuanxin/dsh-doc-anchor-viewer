@@ -359,3 +359,16 @@ test('R10 bytesFromResult 处理二进制通道与各种回退形态', () => {
   // 两个渲染器都用 helper，不再自己 atob
   assert.ok(!/const base64 = r\.value\?\.base64/.test(src), '不能再用旧的 base64 直取')
 })
+
+
+test('R11 onPickFile 二进制上传，带 base64 回退', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const onPickFile')
+  const fn = src.slice(i, src.indexOf('}, [afterOpen])', i))
+  assert.ok(fn.includes("new URL('api/doc-anchor/upload?'"), '要用相对路径+baseURI 解析上传路由')
+  assert.ok(fn.includes("'content-type': 'application/octet-stream'"), '要发原始字节')
+  assert.ok(fn.includes('__DSH_TRANSPORT__'), '要用 DSH transport carrier')
+  assert.ok(fn.includes('XMLHttpRequest'), '无 carrier 时回退 XHR')
+  assert.ok(fn.includes('body: file'), 'body 直接是 File，不做 base64')
+  assert.ok(fn.includes('callRemote(remoteRef.current, \'openDoc\''), '路由失败要回退 base64')
+})

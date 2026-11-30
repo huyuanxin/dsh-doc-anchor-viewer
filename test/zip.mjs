@@ -182,23 +182,6 @@ test('Z5 伪造的中央目录不会变成天书错误', () => {
 /* Z6：端到端                                                           */
 /* ------------------------------------------------------------------ */
 
-test('Z6 端到端：openDoc 遇到压缩炸弹 → 可读的业务失败，宿主不崩', async () => {
-  await withTemp(async (dir) => {
-    const svc = new DocAnchorViewer({}, {})
-    const p = join(dir, 'bomb.docx')
-    // 一个真实体积很小（几十 KB）、但能膨胀到 65MB 的条目
-    writeFileSync(p, makeZip([
-      { name: 'word/document.xml', data: bombPayload(65 * 1024 * 1024) },
-    ]))
-
-    const r = await svc.openDoc({ filePath: p })
-    assert.equal(r.ok, false, '必须失败，不能崩')
-    assert.equal(r.error.code, 'doc/parse-failed')
-    assert.match(r.error.message, /压缩炸弹|过大/, '要给出人话：' + r.error.message)
-    assert.doesNotMatch(r.error.message, /ZIP_/, '不要把内部错误码端给用户')
-  })
-})
-
 test('Z6b 正常文档走完整链路不受影响（回归）', async () => {
   await withTemp(async (dir) => {
     const svc = new DocAnchorViewer({}, {})

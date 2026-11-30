@@ -642,3 +642,77 @@ test('P19 openDoc 路径打开不受体积上限，base64 上传仍受限', asyn
     assert.equal(r2.error?.code, 'doc/file-too-large', 'base64 上传受限（btoa 有硬上限）')
   })
 })
+
+
+/* ------------------------------------------------------------------ */
+/* 面板选文件的二进制上传路由                                          */
+/* ------------------------------------------------------------------ */
+
+test('P20 二进制上传路由：流式落盘 + 按路径登记（40MB+ 不经 base64）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('UPLOAD_ROUTE'), '要有上传路由常量')
+  assert.ok(src.includes('handleUploadRequest'), '要有上传 handler')
+  assert.ok(src.includes("requestBody: 'streaming'"), '路由要用流式 body')
+  assert.ok(src.includes("application/octet-stream"), '要收原始字节')
+
+  await withTemp(async (dir) => {
+    const svc = new DocAnchorViewer({}, {})
+    const fixture = sampleBookmarked()
+    // 模拟浏览器 POST 原始字节：new Request + ReadableStream body
+    const stream = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(fixture)); c.close() },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=scan.pdf&title=扫描件', {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: stream,
+      duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 200)
+    const body = await resp.json()
+    assert.equal(body.ok, true, JSON.stringify(body))
+    assert.ok(body.doc?.id, '要返回 docId')
+
+    // 走的是 pdf 登记（kind=pdf），且源文件已落盘
+    const d = await svc.getDoc({ docId: body.doc.id })
+    assert.equal(d.doc.kind, 'pdf')
+    const b = await svc.getSourceBytes({ docId: body.doc.id })
+    assert.ok(b.bytes instanceof Uint8Array)
+    assert.equal(b.bytes.length, fixture.length, '落盘字节与上传一致')
+  })
+})
+
+test('P21 上传路由校验：GET 与非 octet-stream 被拒', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const get = await svc.handleUploadRequest(new Request('http://localhost/api/doc-anchor/upload', { method: 'GET' }))
+    assert.equal(get.status, 405)
+    const bad = await svc.handleUploadRequest(new Request('http://localhost/api/doc-anchor/upload', {
+      method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x',
+    }))
+    assert.equal(bad.status, 415)
+  })
+})
+
+
+test('P22 超长 docx 的 document.xml 解压上限放宽，不被误判为压缩炸弹', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('_analyze(buf)')
+  const block = src.slice(i, i + 600)
+  assert.ok(block.includes('maxOutputLength: 512 * 1024 * 1024'), '单条目上限要放宽到 512MB')
+  assert.ok(block.includes('maxTotalBytes: 768 * 1024 * 1024'), '总预算要放宽到 768MB')
+
+  // 行为验证：造一个 document.xml 解压后 >64MB 的 docx（旧上限会拒）
+  await withTemp(async (dir) => {
+    const { makeDocx, stylesXml, para } = await import('./fixtures.mjs')
+    // 5000 段，每段 ~16KB → document.xml >80MB
+    const paras = Array.from({ length: 5000 }, (_, i) => para('段落'+i+' '+'x'.repeat(15000)))
+    const big = join(dir, 'long.docx')
+    writeFileSync(big, makeDocx(paras, stylesXml([])))
+    const svc = new DocAnchorViewer({}, {})
+    const r = await svc.openDoc({ filePath: big })
+    assert.equal(r.ok, true, '超长文档不该被误判为压缩炸弹：' + JSON.stringify(r.error))
+    assert.ok(r.doc.stats.paragraphs >= 5000)
+  })
+})
