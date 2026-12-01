@@ -197,12 +197,18 @@ test('H2 getSourceBytes 返回 kind 与原始字节', async () => {
     assert.equal(b.ok, true)
     assert.equal(b.kind, 'pdf')
     assert.equal(b.size, readFileSync(fixture).length)
-    assert.equal(Buffer.from(b.base64, 'base64').length, b.size, 'base64 往返字节一致')
+    // 二进制通道：返回 Uint8Array（无 base64 膨胀/字符串上限）
+    assert.ok(b.bytes instanceof Uint8Array, '要返回 Uint8Array 走 DSH 二进制通道')
+    assert.equal(b.bytes.length, b.size, '字节数一致')
+    assert.equal(Buffer.from(b.bytes).toString('base64'), readFileSync(fixture).toString('base64'), '字节内容一致')
+    // base64 默认不附（大文件会撑爆字符串），显式请求才给
+    assert.equal(b.base64, undefined, '默认不返回 base64')
 
     // 老端点继续可用
     const legacy = await svc.getDocxBytes({ docId: open.doc.id })
     assert.equal(legacy.ok, true)
     assert.equal(legacy.kind, 'pdf', '老端点也返回真实 kind，不会骗客户端')
+    assert.ok(legacy.bytes instanceof Uint8Array)
   })
 })
 
@@ -471,23 +477,15 @@ test('P12 有 filePath 时按真实扩展名判格式，title 不能覆盖（PR 
   const filePathPart = ternary.slice(0, ternary.indexOf(':'))
   assert.ok(!/title|fileName/.test(filePathPart), 'filePath 分支不能掺入 title/fileName')
 
-  // 行为验证：造一个 >docx 上限但 <pdf 上限的假文件，配误导性 title
+  // 行为验证：体积上限已全部移除（路径与 base64 都不限），
+  // 所以只验证「超大 base64 载荷不再被体积拒绝」——它会走到解析阶段，
+  // 但错误信息不再是 file-too-large。
   await withTemp(async (dir) => {
-    const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 20 })
-
-    // 一个 2MB 的 PDF，起个不含扩展名的 title「Report」——以前会按 docx 1MB 拒绝
-    const pdfPath = join(dir, 'real.pdf')
-    writeFileSync(pdfPath, Buffer.alloc(2 * 1024 * 1024, 0x25)) // 内容无所谓，先测体积门槛
-    const r = await svc.openDoc({ filePath: pdfPath, title: 'Report' })
+    const svc = new DocAnchorViewer({}, { maxDocxMb: 1, maxPdfMb: 1 })
+    const b64 = Buffer.alloc(2 * 1024 * 1024, 0x25).toString('base64')
+    const r = await svc.openDoc({ base64: b64, fileName: 'real.pdf', title: 'Report' })
     assert.notEqual(r.error?.code, 'doc/file-too-large',
-      'PDF 配中性 title 不该被 docx 上限拒绝：' + JSON.stringify(r.error))
-
-    // 一个 2MB 的 docx，起个 .pdf 结尾的 title——以前会拿到 PDF 的宽松上限
-    const docxPath = join(dir, 'real.docx')
-    writeFileSync(docxPath, Buffer.alloc(2 * 1024 * 1024, 0x25))
-    const r2 = await svc.openDoc({ filePath: docxPath, title: 'Report.pdf' })
-    assert.equal(r2.error?.code, 'doc/file-too-large',
-      'docx 不能被误导性 title 骗到 PDF 上限：' + JSON.stringify(r2.error))
+      'base64 上传不再有体积上限：' + JSON.stringify(r.error))
   })
 })
 
@@ -600,4 +598,212 @@ test('P17 PDF 测试完全自包含，不依赖开发者本机文件（PR review
   const fixture = makePdf({ pages: [[{ text: 'CI', x: 72, y: 700 }]] })
   assert.ok(fixture.length > 100, '夹具要是有效字节')
   assert.equal(fixture.subarray(0, 5).toString('latin1'), '%PDF-', '夹具是真正的 PDF')
+})
+
+
+/* ------------------------------------------------------------------ */
+/* 二进制传输通道                                                      */
+/* ------------------------------------------------------------------ */
+
+test('P18 getSourceBytes 返回 Uint8Array，不返回 base64（无一GB字符串上限）', async () => {
+  await withTemp(async (dir) => {
+    const fixture = writeFixture(dir, 'sample.pdf', sampleBookmarked())
+    const svc = new DocAnchorViewer({}, {})
+    const open = await svc.openDoc({ filePath: fixture })
+    const b = await svc.getSourceBytes({ docId: open.doc.id })
+    assert.ok(b.bytes instanceof Uint8Array, '主通道必须是 Uint8Array')
+    assert.equal(b.base64, undefined, '默认不生成 base64（大文件会超字符串上限）')
+    // 显式请求才给 base64，且有上限保护
+    const withB64 = await svc.getSourceBytes({ docId: open.doc.id, includeBase64: true })
+    assert.equal(typeof withB64.base64, 'string', '显式请求给 base64')
+  })
+})
+
+test('P19 openDoc 路径与 base64 都不再受体积上限', async () => {
+  await withTemp(async (dir) => {
+    // 造一个 2MB 的假 pdf（内容无所谓，只测体积门槛）
+    const big = join(dir, 'big.pdf')
+    writeFileSync(big, Buffer.alloc(2 * 1024 * 1024, 0x25))
+    const svc = new DocAnchorViewer({}, { maxPdfMb: 1 })
+
+    // 路径打开：超过 maxPdfMb 也不该被体积拒绝
+    const r = await svc.openDoc({ filePath: big })
+    assert.notEqual(r.error?.code, 'doc/file-too-large', '路径打开不受体积上限')
+
+    // base64 上传：同样不受限（面板与 Agent 都走二进制，这分支只做 API 兼容）
+    const r2 = await svc.openDoc({ base64: Buffer.alloc(2*1024*1024,0x25).toString('base64'), fileName: 'big.pdf' })
+    assert.notEqual(r2.error?.code, 'doc/file-too-large', 'base64 上传也不受体积上限')
+  })
+})
+
+
+/* ------------------------------------------------------------------ */
+/* 面板选文件的二进制上传路由                                          */
+/* ------------------------------------------------------------------ */
+
+test('P20 二进制上传路由：流式落盘 + 按路径登记（40MB+ 不经 base64）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('UPLOAD_ROUTE'), '要有上传路由常量')
+  assert.ok(src.includes('handleUploadRequest'), '要有上传 handler')
+  assert.ok(src.includes("requestBody: 'streaming'"), '路由要用流式 body')
+  assert.ok(src.includes("application/octet-stream"), '要收原始字节')
+
+  await withTemp(async (dir) => {
+    const svc = new DocAnchorViewer({}, {})
+    const fixture = sampleBookmarked()
+    // 模拟浏览器 POST 原始字节：new Request + ReadableStream body
+    const stream = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(fixture)); c.close() },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=scan.pdf&title=扫描件', {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: stream,
+      duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 200)
+    const body = await resp.json()
+    assert.equal(body.ok, true, JSON.stringify(body))
+    assert.ok(body.doc?.id, '要返回 docId')
+
+    // 走的是 pdf 登记（kind=pdf），且源文件已落盘
+    const d = await svc.getDoc({ docId: body.doc.id })
+    assert.equal(d.doc.kind, 'pdf')
+    const b = await svc.getSourceBytes({ docId: body.doc.id })
+    assert.ok(b.bytes instanceof Uint8Array)
+    assert.equal(b.bytes.length, fixture.length, '落盘字节与上传一致')
+  })
+})
+
+test('P21 上传路由校验：GET 与非 octet-stream 被拒', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const get = await svc.handleUploadRequest(new Request('http://localhost/api/doc-anchor/upload', { method: 'GET' }))
+    assert.equal(get.status, 405)
+    const bad = await svc.handleUploadRequest(new Request('http://localhost/api/doc-anchor/upload', {
+      method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x',
+    }))
+    assert.equal(bad.status, 415)
+  })
+})
+
+
+test('P22 超长 docx 的 document.xml 解压上限放宽，不被误判为压缩炸弹', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('_analyze(buf)')
+  const block = src.slice(i, i + 600)
+  assert.ok(block.includes('maxOutputLength: 512 * 1024 * 1024'), '单条目上限要放宽到 512MB')
+  assert.ok(block.includes('maxTotalBytes: 768 * 1024 * 1024'), '总预算要放宽到 768MB')
+
+  // 行为验证：造一个 document.xml 解压后 >64MB 的 docx（旧上限会拒）
+  await withTemp(async (dir) => {
+    const { makeDocx, stylesXml, para } = await import('./fixtures.mjs')
+    // 5000 段，每段 ~16KB → document.xml >80MB
+    const paras = Array.from({ length: 5000 }, (_, i) => para('段落'+i+' '+'x'.repeat(15000)))
+    const big = join(dir, 'long.docx')
+    writeFileSync(big, makeDocx(paras, stylesXml([])))
+    const svc = new DocAnchorViewer({}, {})
+    const r = await svc.openDoc({ filePath: big })
+    assert.equal(r.ok, true, '超长文档不该被误判为压缩炸弹：' + JSON.stringify(r.error))
+    assert.ok(r.doc.stats.paragraphs >= 5000)
+  })
+})
+
+
+test('P23 上传流式写失败 → 返回业务错误，不产生 unhandled stream error（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  // 源码守卫：必须用 pipeline（统一管理读写端错误），不能手写 read 循环
+  const i = src.indexOf('async handleUploadRequest')
+  const fn = src.slice(i, i + 2200)
+  assert.ok(/await pipeline\(/.test(fn), '必须用 pipeline 管理流错误')
+  assert.ok(/Readable\.fromWeb/.test(fn), 'WHATWG body 要转成 Node 流')
+  assert.ok(!/out\.once\('drain'/.test(fn), '不能有裸 drain 等待（无错误监听会挂死）')
+
+  // 行为验证：source 流读取中途抛错 → 必须返回 upload/write-failed，
+  // 而不是 unhandled error 终止宿主（pipeline 会把源端错误传到这里）。
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const boom = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array([1,2,3])) },
+      pull() { throw new Error('simulated source failure') },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=x.docx', {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+      body: boom, duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 500)
+    const body = await resp.json()
+    assert.equal(body.ok, false)
+    assert.equal(body.error.code, 'upload/write-failed')
+  })
+})
+
+
+test('P24 重复上传相同内容 → 同一 docId，标记不丢（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const finalName = hash.digest')
+  const block = src.slice(i, i + 500)
+  assert.ok(block.includes('linkSync'), '必须用 linkSync 做原子去重')
+  assert.ok(block.includes("'EEXIST'"), 'EEXIST 时要保留原文件')
+  assert.ok(!/renameSync\(tmpPath, filePath\)/.test(block), '不能无条件 rename 覆盖')
+
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const fixture = sampleBookmarked()
+    const upload = async () => {
+      const stream = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(fixture)); c.close() } })
+      const req = new Request('http://localhost/api/doc-anchor/upload?name=same.pdf&title=same', {
+        method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+        body: stream, duplex: 'half',
+      })
+      const resp = await svc.handleUploadRequest(req)
+      assert.equal(resp.status, 200, '上传要成功')
+      return (await resp.json()).doc.id
+    }
+
+    const id1 = await upload()
+    // 用 addMark 带锚点标记（避免依赖 outline）
+    await svc.addMark({ docId: id1, text: 'Overview', severity: 'P0', category: '测试' })
+    const before = await svc.listMarks({ docId: id1 })
+    assert.equal(before.marks.length, 1)
+
+    const id2 = await upload()
+    assert.equal(id2, id1, '重复上传相同内容必须复用同一 docId')
+    const after = await svc.listMarks({ docId: id2 })
+    assert.equal(after.marks.length, 1, '标记不能丢')
+  })
+})
+
+
+test('P25 上传失败时清理 incoming-* 临时文件，不堆积磁盘垃圾（PR review）', async () => {
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const i = src.indexOf('async handleUploadRequest')
+  const fn = src.slice(i, i + 4000)
+  assert.ok(/finally\s*\{/.test(fn), '必须有 finally 清理')
+  assert.ok(/tmpPath/.test(fn.slice(fn.indexOf('finally'))), 'finally 里要清理 tmpPath')
+  assert.ok(/request\.body\?\.cancel/.test(fn), '失败时要 cancel request body')
+
+  await withTemp(async (dir) => {
+    const svc = new DocAnchorViewer({}, {})
+    // 源流中途失败
+    const boom = new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array([1,2,3])) },
+      pull() { throw new Error('simulated disconnect') },
+    })
+    const req = new Request('http://localhost/api/doc-anchor/upload?name=x.docx', {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+      body: boom, duplex: 'half',
+    })
+    const resp = await svc.handleUploadRequest(req)
+    assert.equal(resp.status, 500)
+
+    // 检查 uploads 目录没有残留 incoming-* 文件
+    const { readdirSync } = await import('node:fs')
+    const uploads = join(dir, 'uploads')
+    let leftovers = []
+    try { leftovers = readdirSync(uploads).filter(n => n.startsWith('incoming-')) } catch {}
+    assert.deepEqual(leftovers, [], '失败后不能残留 incoming-* 临时文件')
+  })
 })

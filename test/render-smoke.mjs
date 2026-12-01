@@ -315,3 +315,35 @@ test('R8 文档纸面保持白纸黑字，不跟随主题反色', () => {
   assert.ok(/var\(--dsw-alias-bg-base/.test(css), '界面背景仍要用主题 token')
   assert.ok(/var\(--dsw-alias-brand-primary/.test(css), '强调色仍要用主题 token')
 })
+
+
+
+test('R10 bytesFromResult 处理二进制通道与各种回退形态', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('function bytesFromResult')
+  assert.ok(i > 0, '要有 bytesFromResult helper')
+  assert.ok(src.includes('instanceof Uint8Array'), '认得真实 Uint8Array')
+  assert.ok(src.includes('ArrayBuffer.isView'), '认得 TypedArray 视图')
+  assert.ok(src.includes('instanceof ArrayBuffer'), '认得裸 ArrayBuffer')
+  assert.ok(src.includes('atob(b)'), '认得 base64 字符串回退')
+  assert.ok(src.includes('typeof v.base64'), '认得 base64 字段回退')
+  assert.ok(src.includes('Object.keys(b).length'), '认得数字键对象回退（gateway 没走 multipart）')
+
+  // 两个渲染器都用 helper，不再自己 atob
+  assert.ok(!/const base64 = r\.value\?\.base64/.test(src), '不能再用旧的 base64 直取')
+})
+
+
+test('R11 onPickFile 只走二进制上传，失败明确报错', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const onPickFile')
+  const fn = src.slice(i, src.indexOf('}, [afterOpen])', i))
+  assert.ok(fn.includes("new URL('api/doc-anchor/upload?'"), '要用相对路径+baseURI 解析上传路由')
+  assert.ok(fn.includes("'content-type': 'application/octet-stream'"), '要发原始字节')
+  assert.ok(fn.includes('__DSH_TRANSPORT__'), '要用 DSH transport carrier')
+  assert.ok(fn.includes('XMLHttpRequest'), '无 carrier 时回退 XHR')
+  assert.ok(fn.includes('body: file'), 'body 直接是 File，不做 base64')
+  assert.ok(fn.includes('二进制上传失败：'), '路由失败要明确报错')
+  assert.ok(!fn.includes('btoa('), '不再有 base64 回退')
+  assert.ok(!fn.includes("'openDoc'"), 'client 不再调 Remote openDoc')
+})
