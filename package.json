@@ -47,7 +47,7 @@
     "build:client": "node scripts/build-docx-preview.mjs && node scripts/build-pdfjs.mjs",
     "build:docx": "node scripts/build-docx-preview.mjs",
     "build:pdf": "node scripts/build-pdfjs.mjs",
-    "test": "node --test test/run.mjs test/client-load.mjs test/render-smoke.mjs test/summary.mjs test/judge.mjs test/jump.mjs test/sidebar-tab.mjs test/zip.mjs test/pdf.mjs"
+    "test": "node --test test/run.mjs test/client-load.mjs test/render-smoke.mjs test/summary.mjs test/judge.mjs test/jump.mjs test/sidebar-tab.mjs test/zip.mjs test/pdf.mjs test/search-export.mjs"
   },
   "dsh": {
     "bundle": {

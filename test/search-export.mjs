@@ -1,0 +1,135 @@
+/**
+ * 全文搜索 + 标记导出 + 渲染缓存：测试
+ *
+ * - S1：search 按关键词找出所有命中段落，返回锚点与上下文
+ * - S2：search 大小写/空白归一，limit 生效
+ * - S3：export_marks 输出 Markdown（人读）与 JSON（结构化）
+ * - S4：工具 action 与参数包含 search/export_marks
+ * - S5：client 有搜索 tab、结果列表、导出按钮
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DocAnchorViewer, buildDocTools, REMOTE_METHODS } from '../lib/index.js'
+
+async function withSvc(fn) {
+  const prev = process.env.DOC_ANCHOR_VIEWER_DIR
+  const dir = mkdtempSync(join(tmpdir(), 'dav-se-'))
+  process.env.DOC_ANCHOR_VIEWER_DIR = dir
+  try {
+    return await fn(new DocAnchorViewer({}, {}))
+  } finally {
+    if (prev === undefined) delete process.env.DOC_ANCHOR_VIEWER_DIR
+    else process.env.DOC_ANCHOR_VIEWER_DIR = prev
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+// 用 store 直接造一篇带标记的小文档，不依赖真实文件
+async function seed(svc) {
+  const paras = [
+    { index: 0, text: '第一章 总则', norm: '第一章总则', heading: true, level: 1 },
+    { index: 1, text: '投标人须提供投标保证金。', norm: '投标人须提供投标保证金。', heading: false, level: 0 },
+    { index: 2, text: '投标保证金的金额为 10 万元。', norm: '投标保证金的金额为10万元。', heading: false, level: 0 },
+    { index: 3, text: '第二章 评分办法', norm: '第二章评分办法', heading: true, level: 1 },
+    { index: 4, text: '本项目不接受联合体投标。', norm: '本项目不接受联合体投标。', heading: false, level: 0 },
+  ]
+  await svc.store.saveDoc({
+    schemaVersion: 1, id: 'dsearchtest', kind: 'docx', path: 'test.docx', title: '测试文档',
+    size: 100, mtimeMs: 0, openedAt: '', stats: { paragraphs: 5, headings: 2 },
+    paragraphs: paras, outline: [], occurrence: {},
+    marks: [{ id: 'm1', text: '投标保证金', note: '要写金额', severity: 'high', category: '商务', anchor: { index: 1, norm: '投标人须提供投标保证金。', occurrence: 0 } }],
+  })
+  return 'dsearchtest'
+}
+
+test('S1 search 找出所有命中段落，返回锚点与摘要', async () => {
+  await withSvc(async (svc) => {
+    const id = await seed(svc)
+    const r = await svc.search({ docId: id, query: '投标保证金' })
+    assert.equal(r.ok, true)
+    assert.equal(r.total, 2)
+    assert.deepEqual(r.hits.map((h) => h.index), [1, 2])
+    assert.ok(r.hits[0].preview.includes('投标保证金'))
+    assert.ok(r.hits[0].text.length > 0)
+  })
+})
+
+test('S2 search 大小写/空白归一，limit 生效，空关键词被拒', async () => {
+  await withSvc(async (svc) => {
+    const id = await seed(svc)
+    const r = await svc.search({ docId: id, query: '  投标保证金  ', limit: 1 })
+    assert.equal(r.ok, true)
+    assert.equal(r.total, 1, 'limit 生效')
+    const empty = await svc.search({ docId: id, query: '' })
+    assert.equal(empty.ok, false)
+    assert.equal(empty.error.code, 'doc/invalid-input')
+    const none = await svc.search({ docId: id, query: '不存在的词' })
+    assert.equal(none.total, 0)
+  })
+})
+
+test('S3 export_marks 输出 Markdown 与 JSON', async () => {
+  await withSvc(async (svc) => {
+    const id = await seed(svc)
+    const md = await svc.exportMarks({ docId: id, format: 'markdown' })
+    assert.equal(md.ok, true)
+    assert.equal(md.format, 'markdown')
+    assert.equal(md.count, 1)
+    assert.ok(md.content.includes('测试文档'))
+    assert.ok(md.content.includes('投标保证金'))
+    assert.ok(md.content.includes('high / 商务'))
+    assert.ok(md.content.includes('要写金额'))
+
+    const json = await svc.exportMarks({ docId: id, format: 'json' })
+    assert.equal(json.format, 'json')
+    const parsed = JSON.parse(json.content)
+    assert.equal(parsed.marks.length, 1)
+    assert.equal(parsed.marks[0].severity, 'high')
+    assert.equal(parsed.marks[0].index, 1)
+  })
+})
+
+test('S4 工具与 Remote 暴露 search / exportMarks', () => {
+  const reg = []
+  buildDocTools({ get: (k) => (k === 'tools' ? { register: (d) => { reg.push(d); return () => {} } } : undefined) }, new DocAnchorViewer({}, {}))
+  const def = reg[0]
+  assert.ok(def.parameters.properties.action.enum.includes('search'))
+  assert.ok(def.parameters.properties.action.enum.includes('export_marks'))
+  assert.ok(def.parameters.properties.limit, '要有 limit 参数')
+  assert.ok(def.parameters.properties.format, '要有 format 参数')
+  assert.ok(REMOTE_METHODS.includes('search'))
+  assert.ok(REMOTE_METHODS.includes('exportMarks'))
+})
+
+test('S5 client 有搜索 tab、结果列表与导出按钮', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes("const onSearch = useCallback"), '要有搜索回调')
+  assert.ok(src.includes("const onExport = useCallback"), '要有导出回调')
+  assert.ok(src.includes("'search'"), '要有 search tab')
+  assert.ok(src.includes('导出 MD') && src.includes('导出 JSON'), '要有两个导出按钮')
+  assert.ok(src.includes("'search', 'request'") && src.includes("'exportMarks', 'request'"), 'descriptor 要对齐')
+})
+
+test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('RENDER_CACHE_MAX = 3'), '缓存上限 3')
+  assert.ok(src.includes('const renderCache = new Map()'), '模块级 LRU Map')
+  assert.ok(src.includes('function cacheGet') && src.includes('function cachePut'), '要有 get/put')
+  assert.ok(src.includes('usedAt = Date.now()'), '命中刷新 LRU 时间')
+
+  // docx：命中跳过 renderAsync
+  const dx = src.slice(src.indexOf('function DocxView'), src.indexOf('function DocxView') + 6000)
+  assert.ok(dx.includes('cacheGet(sha1)'), 'docx 查缓存')
+  assert.ok(dx.includes('cachePut(sha1'), 'docx 写缓存')
+  const dHit = dx.slice(dx.indexOf('if (cached'), dx.indexOf('用旧引擎'))
+  assert.ok(dHit.includes('appendChild'), '命中时直接插 DOM')
+  assert.ok(!dHit.includes('lib.renderAsync('), '命中时不重新渲染')
+
+  // pdf：canvas 不 clone
+  const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function PdfView') + 8000)
+  assert.ok(pv.includes('cacheGet(sha1)') && pv.includes('cachePut(sha1'), 'pdf 查写缓存')
+  assert.ok(!pv.includes('cached.pages[i].cloneNode'), 'canvas 不能 clone')
+})
