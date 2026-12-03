@@ -116,13 +116,13 @@ test('S4 工具与 Remote 暴露 search / exportMarks', () => {
   assert.ok(REMOTE_METHODS.includes('exportMarks'))
 })
 
-test('S5 client 有搜索 tab、结果列表与导出按钮', () => {
+test('S5 client 有搜索 tab 与结果列表，不再有导出按钮', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes("const onSearch = useCallback"), '要有搜索回调')
-  assert.ok(src.includes("const onExport = useCallback"), '要有导出回调')
   assert.ok(src.includes("'search'"), '要有 search tab')
-  assert.ok(src.includes('导出 MD') && src.includes('导出 JSON'), '要有两个导出按钮')
-  assert.ok(src.includes("'search', 'request'") && src.includes("'exportMarks', 'request'"), 'descriptor 要对齐')
+  assert.ok(!src.includes('导出 MD') && !src.includes('导出 JSON'), '导出按钮已移除')
+  assert.ok(!src.includes('const onExport = useCallback'), 'onExport 回调已移除')
+  assert.ok(src.includes("'search', 'request'"), 'descriptor 要对齐')
 })
 
 test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () => {
