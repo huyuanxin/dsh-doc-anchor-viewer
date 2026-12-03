@@ -320,7 +320,9 @@ test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 
   assert.ok(panel.includes('active === document.body'), '焦点在 body 时也要响应 Ctrl+F')
   assert.ok(panel.includes('root.getClientRects().length > 0'), '隐藏面板不响应（主面板/侧栏可能同时挂载）')
   const cf = panel.slice(panel.indexOf("if (mod && (key === 'f'"), panel.indexOf("if (tabRef.current"))
-  assert.ok(!cf.includes('!inside'), 'Ctrl+F 不能被 !inside 挡掉')
+  // 焦点在别的输入控件里时不抢它的 Ctrl+F（PR review 抓到）；
+  // inside 已把 body/documentElement/无焦点算作「在本面板」，不影响正常使用
+  assert.ok(cf.includes('if (!inside) return'), 'Ctrl+F 要先检查 inside，不能抢别的编辑器')
   assert.ok(panel.includes('moveHit(e.shiftKey ? -1 : 1)'), 'Enter 下一条 / Shift+Enter 上一条')
   assert.ok(panel.includes("setTab('outline')"), 'Esc 切回大纲（关闭搜索）')
 
