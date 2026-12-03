@@ -214,6 +214,24 @@ test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
   assert.ok(fn.includes('jumpTo(hit.index'), '复用 jumpTo 的滚动+闪烁')
 })
 
+test('S7b PDF 搜索结果可跳转：现场补锚点热区（PR review 抓到）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('function ensurePdfAnchor'), '要有 ensurePdfAnchor helper')
+  const helper = src.slice(src.indexOf('function ensurePdfAnchor'), src.indexOf('function bytesFromResult'))
+  assert.ok(helper.includes("doc?.kind !== 'pdf'"), '只处理 PDF')
+  assert.ok(helper.includes('.dav-pdf-anchor[data-anchor='), '优先复用已有热区')
+  assert.ok(helper.includes('paragraphMeta'), '从 paragraphMeta 取坐标')
+  assert.ok(helper.includes('data-transform'), '用渲染时存的 transform 投影')
+  assert.ok(helper.includes('placePdfAnchors('), '复用投影口径补热区')
+
+  const fn = src.slice(src.indexOf('const jumpToHit'), src.indexOf('打开文档后统一收尾'))
+  assert.ok(fn.includes("doc?.kind === 'pdf'") && fn.includes('ensurePdfAnchor(box, hit, doc)'), 'jumpToHit 有 PDF 分支')
+  assert.ok(fn.includes('}, [jumpTo, doc])'), '依赖 doc（取 paragraphMeta）')
+
+  // 渲染时把 transform 存到页元素上，供现场补锚点用
+  assert.ok(src.includes("setAttribute('data-transform'"), '页元素存 transform')
+})
+
 test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完）', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('function flashWhenSettled'), '要有 flashWhenSettled')
