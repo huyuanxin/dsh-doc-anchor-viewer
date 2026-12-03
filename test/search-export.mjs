@@ -147,3 +147,23 @@ test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
   assert.ok(fn.includes('setAttribute(\'data-anchor\''), '现场打锚点')
   assert.ok(fn.includes('jumpTo(hit.index'), '复用 jumpTo 的滚动+闪烁')
 })
+
+test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('function flashWhenSettled'), '要有 flashWhenSettled')
+  const fn = src.slice(src.indexOf('function flashWhenSettled'), src.indexOf('function stampAnchors'))
+  assert.ok(fn.includes('requestAnimationFrame'), '按帧检测位置')
+  assert.ok(fn.includes('stable >= 3'), '连续稳定才判定停稳')
+  assert.ok(fn.includes("'scrollend'"), '监听 scrollend 加速')
+  assert.ok(fn.includes('setTimeout(finish, 3000)'), '有超时兜底')
+
+  // 两处 jumpTo 都必须用 flashWhenSettled，且不能在 scrollIntoView 后立即加 dav-flash
+  const calls = (src.match(/(?<!function )flashWhenSettled\(el, box\)/g) || []).length
+  assert.equal(calls, 2, '主面板与侧栏标签页都要用（实际 ' + calls + '）')
+  const jumps = [...src.matchAll(/scrollIntoView\(\{ block: 'center', behavior: 'smooth' \}\)([\s\S]{0,160})/g)]
+  assert.equal(jumps.length, 2, '两处 smooth scroll')
+  for (const j of jumps) {
+    assert.ok(!j[1].includes("classList.add('dav-flash')"), '不能在滚动开始就高亮')
+    assert.ok(j[1].includes('flashWhenSettled'), '滚动后要等停稳再高亮')
+  }
+})
