@@ -54,6 +54,9 @@ test('S1 search 找出所有命中段落，返回锚点与摘要', async () => {
     assert.deepEqual(r.hits.map((h) => h.index), [1, 2])
     assert.ok(r.hits[0].preview.includes('投标保证金'))
     assert.ok(r.hits[0].text.length > 0)
+    // 跳转必需：普通段落没预打锚点，靠 norm+occurrence 现场定位
+    assert.equal(r.hits[0].norm, '投标人须提供投标保证金。')
+    assert.equal(typeof r.hits[0].occurrence, 'number')
   })
 })
 
@@ -132,4 +135,15 @@ test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () =>
   const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function PdfView') + 8000)
   assert.ok(pv.includes('cacheGet(sha1)') && pv.includes('cachePut(sha1'), 'pdf 查写缓存')
   assert.ok(!pv.includes('cached.pages[i].cloneNode'), 'canvas 不能 clone')
+})
+
+test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('const jumpToHit = useCallback'), '要有 jumpToHit')
+  assert.ok(src.includes('onClick: () => jumpToHit(hit)'), '搜索结果用 jumpToHit')
+  const fn = src.slice(src.indexOf('const jumpToHit'), src.indexOf('打开文档后统一收尾'))
+  assert.ok(fn.includes('hit.norm'), '按完整 norm 匹配（不能用截断的 text）')
+  assert.ok(fn.includes('occurrence'), '用 occurrence 区分同文重复')
+  assert.ok(fn.includes('setAttribute(\'data-anchor\''), '现场打锚点')
+  assert.ok(fn.includes('jumpTo(hit.index'), '复用 jumpTo 的滚动+闪烁')
 })
