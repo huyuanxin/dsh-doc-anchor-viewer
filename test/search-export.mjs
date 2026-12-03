@@ -264,7 +264,7 @@ test('S11b 落标后补锚点按 occurrence 选对重复段落（PR review 抓�
   const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
   const tab = src.slice(src.indexOf('function DocxTabPanel'), src.indexOf('function DocxTabTitle'))
   for (const [name, code] of [['主面板', panel], ['侧栏标签页', tab]]) {
-    assert.ok(code.includes('stampMarkAnchor(bodyRef.current, mark)'), name + '补锚点用 occurrence 口径')
+    assert.ok(code.includes('stampMarkAnchor(bodyRef.current, mark, doc)'), name + '补锚点用 occurrence 口径')
   }
   assert.ok(!panel.includes("normAnchor(p.textContent) === normAnchor(mark.anchor.norm)"), '不能再 find 第一处')
 })
@@ -368,4 +368,20 @@ test('S11 选中文字直接打标：解析选区 + 工具条 + 落标记', () =
   assert.ok(mainDocEffect.includes('setSelBar(null)'), '主面板切文档清选区')
   const tabPathEffect = tab.slice(tab.indexOf('let alive = true'), tab.indexOf('getDocByPath'))
   assert.ok(tabPathEffect.includes('setSelBar(null)'), '侧栏切路径清选区')
+})
+
+test('S12 PDF 选中文字能打标：映射到 paragraphMeta 坐标而非仅靠已有热区', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const fn = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function placePdfAnchors'))
+  const pdfBranch = fn.slice(fn.indexOf('// ---- PDF'), fn.length)
+  // 关键：不能只靠 .dav-pdf-anchor（只给大纲/已有标记段预摆，普通段落选了也弹不出工具条）
+  assert.ok(pdfBranch.includes('paragraphMeta'), '按 paragraphMeta 坐标映射，覆盖所有段落')
+  assert.ok(pdfBranch.includes('data-transform'), '用页面渲染时存的 transform 投影')
+  assert.ok(pdfBranch.includes('data-pdf-page'), '按页筛 paragraphMeta')
+  assert.ok(pdfBranch.includes('getBoundingClientRect'), '选区中心换算到屏幕坐标')
+  assert.ok(pdfBranch.includes('兜底'), '已有热区作为兜底')
+  // 落标后新标记在 PDF 里也要能跳：stampMarkAnchor 要 PDF 分支
+  const stamp = src.slice(src.indexOf('function stampMarkAnchor'), src.indexOf('function ensurePdfAnchor'))
+  assert.ok(stamp.includes("doc?.kind === 'pdf'"), 'stampMarkAnchor 有 PDF 分支')
+  assert.ok(stamp.includes('ensurePdfAnchor('), 'PDF 落标后从 paragraphMeta 补热区')
 })
