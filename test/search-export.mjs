@@ -175,10 +175,13 @@ test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () =>
   assert.ok(dHit.includes('appendChild'), '命中时直接插 DOM')
   assert.ok(!dHit.includes('lib.renderAsync('), '命中时不重新渲染')
 
-  // pdf：canvas 不 clone（同样用下一个函数为界）
+  // pdf：命中时复制节点 + 拷 canvas 像素，不移动共享节点（同样用下一个函数为界）
   const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function DocView'))
   assert.ok(pv.includes('cacheGet(sha1)') && pv.includes('cachePut(sha1'), 'pdf 查写缓存')
-  assert.ok(!pv.includes('cached.pages[i].cloneNode'), 'canvas 不能 clone')
+  const hit = pv.slice(pv.indexOf('if (cached && cached.kind'), pv.indexOf("setProgress('')"))
+  assert.ok(hit.includes('cloneNode(true)'), '命中时复制页面节点（不移动共享节点）')
+  assert.ok(hit.includes('drawImage'), 'canvas 像素要显式拷贝（cloneNode 不复制位图）')
+  assert.ok(!hit.includes('host.appendChild(cached.pages[i])'), '不能直接 append 缓存节点（会抽走别的预览）')
 })
 
 test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
