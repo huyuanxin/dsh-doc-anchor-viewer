@@ -277,7 +277,8 @@ test('R7 CSS 只用 DSH 真实存在的 --dsw-alias token（错名会永远走 f
     'bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-layer-3',
     'border-l1', 'border-l2', 'border-l3', 'border-selected',
     'label-primary', 'label-secondary', 'label-tertiary', 'label-dimmed',
-    'label-primary-bluish', 'brand-primary', 'link',
+    'label-primary-bluish', 'label-primary-foreground', 'brand-primary', 'link',
+    'button-primary-fill', 'button-primary-hover',
     'interactive-bg-hover-accent',
     'state-error-primary', 'state-error-secondary',
     'state-warn-primary', 'state-warn-label', 'state-warn-tertiary',
@@ -314,6 +315,25 @@ test('R8 文档纸面保持白纸黑字，不跟随主题反色', () => {
   // 但**界面 chrome**仍必须跟随主题（上一轮修好的，不能被这次回退带走）
   assert.ok(/var\(--dsw-alias-bg-base/.test(css), '界面背景仍要用主题 token')
   assert.ok(/var\(--dsw-alias-brand-primary/.test(css), '强调色仍要用主题 token')
+})
+
+
+test('R9 主按钮用官方成对 token，深色主题不是白块白字', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const i = src.indexOf('const CSS = `')
+  const j = src.indexOf('`', i + 14)
+  const css = src.slice(i, j)
+  const btn = css.slice(css.indexOf('.dav-btn.primary{'), css.indexOf('.dav-btn.primary{') + 400)
+  const hov = css.slice(css.indexOf('.dav-btn.primary:hover:not(:disabled){'), css.indexOf('.dav-btn.primary:hover:not(:disabled){') + 300)
+
+  // dark 主题下 brand-primary 是近白色，配写死 #fff 就是白块白字
+  assert.ok(!/color:\s*#fff\b/.test(btn), '前景色不能写死 #fff')
+  assert.ok(btn.includes('button-primary-fill'), '填充用主题感知的 button-primary-fill')
+  assert.ok(btn.includes('label-primary-foreground'), '前景用配对的 label-primary-foreground')
+  // hover 必须重设前景：通用 .dav-btn:hover(0,3,0) 会把 color 改回 label-primary，
+  // 只写 background 会在深色下变成「浅底 + 浅字」（PR review 抓到）
+  assert.ok(hov.includes('button-primary-hover'), 'hover 背景用主题 token')
+  assert.ok(hov.includes('label-primary-foreground'), 'hover 也要重设配对前景')
 })
 
 

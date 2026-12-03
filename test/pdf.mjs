@@ -360,45 +360,55 @@ test('P8 canvas 后备像素与 render viewport 必须同倍率放大（DPR 一�
   assert.ok(/page\.render\(\{ canvasContext: ctx, viewport: renderVp \}\)/.test(block),
     'render 必须传 renderVp（不是 vp）')
 
-  // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外
-  const anchors = src.slice(src.indexOf('const r = p.rect'), src.indexOf('host.appendChild(pageEl)'))
-  assert.ok(!/dpr/.test(anchors), '锚点定位不能掺入 DPR')
-  assert.ok(/vp\.transform/.test(src), '锚点用 viewport.transform 投影')
+  // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外。
+  // 投影逻辑已抽到 placePdfAnchors，限定在 helper 内检查（不再跨到 render 代码）。
+  const helper = src.slice(src.indexOf('function placePdfAnchors'), src.indexOf('function bytesFromResult'))
+  assert.ok(!/dpr/.test(helper), '锚点定位不能掺入 DPR')
+  assert.ok(/const t = transform/.test(helper), '锚点用 transform 投影')
 })
 
 
 /* ------------------------------------------------------------------ */
-/* 标记当前段落（docx + PDF）                                          */
+/* 打标入口：只保留「选中文字打标」，不再有「标记当前段落」            */
 /* ------------------------------------------------------------------ */
 
-test('P9 「标记当前段落」同时支持 docx 的 p 与 PDF 的空 div 热区', () => {
-  // PR review 抓到：PDF 锚点是空 div，两个 mark handler 只查 p[data-anchor]
-  // 并读 textContent → PDF 永远提示「没有可标记的段落」。
+test('P9 「标记当前段落」已移除，打标统一走选中文字', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 
-  // 不能再有只查 p 的写法
-  assert.ok(!/querySelectorAll\('p\[data-anchor\]'\)/.test(src),
-    '不能只查 p[data-anchor]，PDF 热区是 div')
+  // 旧的按钮、回调、helper 都要清掉
+  assert.ok(!src.includes('onMarkCurrent'), '不能再有 onMarkCurrent 回调')
+  assert.ok(!src.includes('标记当前段落'), '不能再有「标记当前段落」按钮/提示')
+  assert.ok(!src.includes('anchorNearestCenter'), '不能再有 anchorNearestCenter helper')
+  assert.ok(!src.includes('dav-tab-ft'), '侧栏那块专用页脚样式也要清掉')
 
-  // 必须有统一 helper，且同时认得两种形态
-  const i = src.indexOf('function anchorNearestCenter')
-  assert.ok(i > 0, '要有 anchorNearestCenter helper')
-  const fn = src.slice(i, src.indexOf('/* =====', i))
-  assert.ok(/querySelectorAll\('\[data-anchor\]'\)/.test(fn), '要查所有带 data-anchor 的元素')
-  assert.ok(/tagName === 'P'/.test(fn), '要认 docx 的 p')
-  assert.ok(/dav-pdf-anchor/.test(fn), '要认 PDF 热区')
+  // 打标统一走选中文字
+  assert.ok(src.includes('function resolveSelectionForMark'), '要有选区解析')
+  const calls = (src.match(/onMouseUp: onBodyMouseUp/g) || []).length
+  assert.equal(calls, 2, '主面板与侧栏标签页都从 mouseup 取选区，实际 ' + calls)
+})
 
-  // 文字来源：textContent → title → paragraphMeta（PDF 空 div 的后两条路）
-  assert.ok(/getAttribute\('title'\)/.test(fn), 'PDF 热区的 title 要作为文字来源')
-  assert.ok(/paragraphMeta/.test(fn), '最终回退到 Host 的 paragraphMeta')
-  assert.ok(/doc\?\.kind === 'pdf'/.test(fn), '回退只在 PDF 时走')
+test('P9b PDF 可选文本层：选中文字也能打标（PR review 要求）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 
-  // 两个面板的 handler 都用这个 helper
-  const calls = (src.match(/anchorNearestCenter\(bodyRef\.current, doc\)/g) || []).length
-  assert.equal(calls, 2, '主面板与侧栏标签页都要用 helper，实际 ' + calls)
+  // CSS：文本层最小子集（字透明、可选中）
+  assert.ok(src.includes('.dav-pdf-text{'), '要有 PDF 文本层样式')
+  assert.ok(src.includes('.dav-pdf-text span,.dav-pdf-text br'), 'span/br 要透明但可选')
+  assert.ok(src.includes('user-select:text'), '文本层可选中')
 
-  // PDF 原文取自 paragraphMeta，按 data-anchor 的 index 找
-  assert.ok(/p\.index === idx/.test(fn), '按锚点 index 定位到对应段落元数据')
+  // 渲染：用 PDF.js TextLayer，且设了 --total-scale-factor
+  const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function DocView'))
+  assert.ok(pv.includes('new lib.TextLayer('), '每页渲染 TextLayer')
+  assert.ok(pv.includes("textContentSource: await page.getTextContent()"), '喂 getTextContent')
+  assert.ok(pv.includes("setProperty('--total-scale-factor'"), '按缩放设定文本层比例')
+  assert.ok(pv.includes("className = 'dav-pdf-text'"), '文本层容器带样式类')
+
+  // 选区解析：PDF 分支用选区矩形匹配最近的 paragraphMeta 热区
+  const fn = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function bytesFromResult'))
+  assert.ok(fn.includes(".dav-pdf-text"), '认得 PDF 文本层里的选区')
+  assert.ok(fn.includes("doc?.kind === 'pdf'"), '有 PDF 分支')
+  assert.ok(fn.includes('getRangeAt(0)') && fn.includes('getBoundingClientRect'), '取选区矩形')
+  assert.ok(fn.includes('.dav-pdf-anchor[data-anchor]'), '匹配段落热区拿 index')
+  assert.ok(fn.includes('paragraphMeta'), '从 paragraphMeta 取完整原文做锚点')
 })
 
 
@@ -410,9 +420,12 @@ test('P10 锚点通过 viewport.transform 投影，而不是裸 scale + 翻 y', 
   // PR review 抓到：旋转页或 CropBox 非零原点时，
   // 只做 x*scale + (H-y)*scale 会把锚点放错位置。
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const i = src.indexOf('const t = vp.transform')
-  assert.ok(i > 0, '必须取 viewport.transform')
-  const block = src.slice(i, i + 1200)
+  // 投影逻辑已抽到 placePdfAnchors（缓存命中也要用），从 helper 里取
+  const i = src.indexOf('function placePdfAnchors')
+  assert.ok(i > 0, '要有 placePdfAnchors helper')
+  const hi = src.indexOf('const t = transform', i)
+  assert.ok(hi > i, '必须取 viewport.transform（缓存时存成数组）')
+  const block = src.slice(hi, hi + 1200)
 
   assert.ok(/const project = \(x, y\) => \(\{/.test(block), '要有投影函数')
   assert.ok(/t\[0\] \* x \+ t\[2\] \* y \+ t\[4\]/.test(block), 'vx 用 transform 前三个分量')
