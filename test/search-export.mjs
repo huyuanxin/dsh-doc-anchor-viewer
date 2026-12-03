@@ -57,6 +57,15 @@ test('S1 search 找出所有命中段落，返回锚点与摘要', async () => {
     // 跳转必需：普通段落没预打锚点，靠 norm+occurrence 现场定位
     assert.equal(r.hits[0].norm, '投标人须提供投标保证金。')
     assert.equal(typeof r.hits[0].occurrence, 'number')
+    // 按章节分组：两条命中都在「第一章 总则」下
+    assert.equal(r.hits[0].section?.title, '第一章 总则')
+    assert.equal(r.hits[1].section?.title, '第一章 总则')
+    assert.equal(r.hits[0].section?.level, 1)
+
+    // 换个命中第二章的词，验证章节随标题切换
+    const r2 = await svc.search({ docId: id, query: '联合体' })
+    assert.equal(r2.total, 1)
+    assert.equal(r2.hits[0].section?.title, '第二章 评分办法')
   })
 })
 
@@ -168,6 +177,19 @@ test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完�
   }
 })
 
+test('S10 搜索结果按章节分组：groupHits + 可点节头', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('function groupHits'), '要有 groupHits')
+  const fn = src.slice(src.indexOf('function groupHits'), src.indexOf('/* ================================================================\n        主面板'))
+  assert.ok(fn.includes('hit.section'), '按 Host 给的 section 分组')
+  assert.ok(fn.includes("'正文'"), '无章节的命中归到正文组')
+  assert.ok(fn.includes('flat'), '保留平铺序号供 Enter 翻条高亮')
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+  assert.ok(panel.includes('groupedHits = useMemo(() => groupHits(searchHits)'), '搜索结果走分组')
+  assert.ok(panel.includes('dav-sgrp-hd'), '渲染分组节头')
+  assert.ok(panel.includes('jumpTo(g.index'), '节头可点跳到章节')
+})
+
 test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 关闭', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
@@ -187,7 +209,7 @@ test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 
 
   // 翻条回调 & 高亮
   assert.ok(panel.includes('const moveHit = useCallback'), '要有 moveHit')
-  assert.ok(panel.includes("'dav-otl-row' + (i === activeHit ? ' on' : '')"), '当前命中项高亮')
+  assert.ok(panel.includes("(flat === activeHit ? ' on' : '')"), '当前命中项高亮（按平铺序号）')
   assert.ok(panel.includes('ref: searchInputRef'), '搜索框绑定 ref')
   assert.ok(panel.includes('ref: rootRef'), '根节点绑定 ref')
 })
