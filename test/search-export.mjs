@@ -204,6 +204,11 @@ test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 
   assert.ok(panel.includes("document.addEventListener('keydown', onKey, true)"), '捕获阶段挂全局 keydown')
   assert.ok(panel.includes("(key === 'f' || key === 'F')"), 'Ctrl/⌘+F')
   assert.ok(panel.includes('searchInputRef.current.focus()'), 'Ctrl+F 聚焦搜索框')
+  // 焦点判定：body 也算在内——打开面板后焦点常在 body，只认 root.contains 会让 Ctrl+F 永远无效
+  assert.ok(panel.includes('active === document.body'), '焦点在 body 时也要响应 Ctrl+F')
+  assert.ok(panel.includes('root.getClientRects().length > 0'), '隐藏面板不响应（主面板/侧栏可能同时挂载）')
+  const cf = panel.slice(panel.indexOf("if (mod && (key === 'f'"), panel.indexOf("if (tabRef.current"))
+  assert.ok(!cf.includes('!inside'), 'Ctrl+F 不能被 !inside 挡掉')
   assert.ok(panel.includes('moveHit(e.shiftKey ? -1 : 1)'), 'Enter 下一条 / Shift+Enter 上一条')
   assert.ok(panel.includes("setTab('outline')"), 'Esc 切回大纲（关闭搜索）')
 
