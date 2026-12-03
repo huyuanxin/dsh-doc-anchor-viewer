@@ -360,10 +360,11 @@ test('P8 canvas 后备像素与 render viewport 必须同倍率放大（DPR 一�
   assert.ok(/page\.render\(\{ canvasContext: ctx, viewport: renderVp \}\)/.test(block),
     'render 必须传 renderVp（不是 vp）')
 
-  // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外
-  const anchors = src.slice(src.indexOf('const r = p.rect'), src.indexOf('host.appendChild(pageEl)'))
-  assert.ok(!/dpr/.test(anchors), '锚点定位不能掺入 DPR')
-  assert.ok(/vp\.transform/.test(src), '锚点用 viewport.transform 投影')
+  // 锚点坐标必须用逻辑 scale（不是 DPR 放大后的），否则会飘到画布外。
+  // 投影逻辑已抽到 placePdfAnchors，限定在 helper 内检查（不再跨到 render 代码）。
+  const helper = src.slice(src.indexOf('function placePdfAnchors'), src.indexOf('function bytesFromResult'))
+  assert.ok(!/dpr/.test(helper), '锚点定位不能掺入 DPR')
+  assert.ok(/const t = transform/.test(helper), '锚点用 transform 投影')
 })
 
 
@@ -419,9 +420,12 @@ test('P10 锚点通过 viewport.transform 投影，而不是裸 scale + 翻 y', 
   // PR review 抓到：旋转页或 CropBox 非零原点时，
   // 只做 x*scale + (H-y)*scale 会把锚点放错位置。
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const i = src.indexOf('const t = vp.transform')
-  assert.ok(i > 0, '必须取 viewport.transform')
-  const block = src.slice(i, i + 1200)
+  // 投影逻辑已抽到 placePdfAnchors（缓存命中也要用），从 helper 里取
+  const i = src.indexOf('function placePdfAnchors')
+  assert.ok(i > 0, '要有 placePdfAnchors helper')
+  const hi = src.indexOf('const t = transform', i)
+  assert.ok(hi > i, '必须取 viewport.transform（缓存时存成数组）')
+  const block = src.slice(hi, hi + 1200)
 
   assert.ok(/const project = \(x, y\) => \(\{/.test(block), '要有投影函数')
   assert.ok(/t\[0\] \* x \+ t\[2\] \* y \+ t\[4\]/.test(block), 'vx 用 transform 前三个分量')

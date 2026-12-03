@@ -178,13 +178,29 @@ test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () =>
   // pdf：命中时复制节点 + 拷 canvas 像素，不移动共享节点（同样用下一个函数为界）
   const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function DocView'))
   assert.ok(pv.includes('cacheGet(sha1)') && pv.includes('cachePut(sha1'), 'pdf 查写缓存')
-  const hit = pv.slice(pv.indexOf('if (cached && cached.kind'), pv.indexOf("setProgress('')"))
+  const hit = pv.slice(pv.indexOf('if (cached && cached.kind'), pv.indexOf('try {\n            pdfDoc = await lib.getDocument'))
   assert.ok(hit.includes('cloneNode(true)'), '命中时复制页面节点（不移动共享节点）')
   assert.ok(hit.includes('drawImage'), 'canvas 像素要显式拷贝（cloneNode 不复制位图）')
   assert.ok(!hit.includes('host.appendChild(cached.pages[i])'), '不能直接 append 缓存节点（会抽走别的预览）')
+  // 缓存命中必须按当前 anchors 重建热区，并计算真实匹配数（PR review 抓到）
+  assert.ok(hit.includes('placePdfAnchors('), '命中时按当前 anchors 重建热区')
+  assert.ok(/matched, total, missing: Math\.max\(0, total - matched\)/.test(hit), '返回真实匹配数，不虚报')
   // setProgress 只属于 DocxView；PDF 缓存命中分支不能调它（ReferenceError，PR review 抓到）
   assert.ok(!hit.includes('setProgress('), 'PDF 缓存命中分支不能调 setProgress')
-  assert.ok(hit.includes("setState('ready')"), '命中分支必须走到 ready')
+
+  // 首次渲染：缓存条目要带 transform + anchors，供命中时重建；用 placePdfAnchors 摆热区
+  assert.ok(pv.includes('placePdfAnchors(pageEl, pageAnchors, vp.transform, want)'), '首次渲染用统一 helper 摆热区')
+  assert.ok(pv.includes('transform: Array.from(vp.transform)'), '缓存条目存 transform')
+  assert.ok(pv.includes('anchors: pageAnchors'), '缓存条目存段落坐标')
+})
+
+test('S6b placePdfAnchors 重建热区：先清旧的，再按当前 anchors 摆', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const fn = src.slice(src.indexOf('function placePdfAnchors'), src.indexOf('function bytesFromResult'))
+  assert.ok(fn.includes("querySelectorAll('.dav-pdf-anchor')"), '找出旧热区')
+  assert.ok(fn.includes('.remove()'), '先清掉旧热区')
+  assert.ok(fn.includes('want.has(p.index)'), '只摆当前需要的段')
+  assert.ok(fn.includes('return matched'), '返回真实摆出的数量')
 })
 
 test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
