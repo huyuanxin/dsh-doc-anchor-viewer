@@ -45,6 +45,27 @@ async function seed(svc) {
   return 'dsearchtest'
 }
 
+// 带书签的 PDF：outline 有章节，但段落没有 heading 标记（pdfparse.emitOutline 的行为）
+async function seedBookmarkedPdf(svc) {
+  const paras = [
+    { index: 0, text: '封面标题', norm: '封面标题', heading: false, level: 0, page: 1 },
+    { index: 1, text: '第一章 投标须知', norm: '第一章投标须知', heading: false, level: 0, page: 2 },
+    { index: 2, text: '投标保证金需在开标前缴纳。', norm: '投标保证金需在开标前缴纳。', heading: false, level: 0, page: 2 },
+    { index: 3, text: '第二章 合同草案', norm: '第二章合同草案', heading: false, level: 0, page: 3 },
+    { index: 4, text: '投标保证金的退还办法见合同。', norm: '投标保证金的退还办法见合同。', heading: false, level: 0, page: 3 },
+  ]
+  const outline = [
+    { index: 1, title: '第一章 投标须知', norm: '第一章投标须知', level: 1, page: 2 },
+    { index: 3, title: '第二章 合同草案', norm: '第二章合同草案', level: 1, page: 3 },
+  ]
+  await svc.store.saveDoc({
+    schemaVersion: 1, id: 'dpdfbookmark', kind: 'pdf', path: 'test.pdf', title: '书签PDF',
+    size: 100, mtimeMs: 0, openedAt: '', stats: { paragraphs: 5, headings: 0 },
+    paragraphs: paras, outline, occurrence: {}, marks: [],
+  })
+  return 'dpdfbookmark'
+}
+
 test('S1 search 找出所有命中段落，返回锚点与摘要', async () => {
   await withSvc(async (svc) => {
     const id = await seed(svc)
@@ -66,6 +87,20 @@ test('S1 search 找出所有命中段落，返回锚点与摘要', async () => {
     const r2 = await svc.search({ docId: id, query: '联合体' })
     assert.equal(r2.total, 1)
     assert.equal(r2.hits[0].section?.title, '第二章 评分办法')
+  })
+})
+
+test('S1b 书签 PDF（无 heading 标记）也按 outline 分章节', async () => {
+  await withSvc(async (svc) => {
+    const id = await seedBookmarkedPdf(svc)
+    const r = await svc.search({ docId: id, query: '投标保证金' })
+    assert.equal(r.ok, true)
+    assert.equal(r.total, 2)
+    // 段落没有 heading 标记，但章节必须来自 outline，而不是全落到「正文」
+    assert.equal(r.hits[0].section?.title, '第一章 投标须知')
+    assert.equal(r.hits[0].section?.level, 1)
+    assert.equal(r.hits[1].section?.title, '第二章 合同草案')
+    assert.ok(r.hits.every((h) => h.section !== null), '不能有任何命中落到「正文」组')
   })
 })
 
