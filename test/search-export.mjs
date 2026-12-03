@@ -232,6 +232,26 @@ test('S7b PDF 搜索结果可跳转：现场补锚点热区（PR review 抓到�
   assert.ok(src.includes("setAttribute('data-transform'"), '页元素存 transform')
 })
 
+test('S7c 切文档/新搜索作废旧响应，清空搜索状态（PR review 抓到）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+
+  // 请求代次 ref
+  assert.ok(panel.includes('const searchSeqRef = useRef(0)'), '要有搜索请求代次 ref')
+
+  // onSearch：每次请求自增，迟到响应按代次作废
+  const onSearch = panel.slice(panel.indexOf('const onSearch = useCallback'), panel.indexOf('/** 正文里松开鼠标'))
+  assert.ok(onSearch.includes('const seq = ++searchSeqRef.current'), '每次搜索自增代次')
+  assert.ok(onSearch.includes('if (seq !== searchSeqRef.current) return []'), '旧响应作废，不覆盖也不返回给自动跳转')
+
+  // 切文档 effect：自增代次 + 清空搜索状态
+  const docEffect = panel.slice(panel.indexOf('if (!docId) { setDoc(null)'), panel.indexOf("getDoc', { request: { docId }"))
+  assert.ok(docEffect.includes('searchSeqRef.current++'), '切文档作废在途搜索')
+  assert.ok(docEffect.includes('setSearchHits([])'), '切文档清空搜索结果')
+  assert.ok(docEffect.includes('setSearchQuery(\'\')'), '切文档清空搜索词')
+  assert.ok(docEffect.includes('setActiveHit(-1)'), '切文档清空当前命中')
+})
+
 test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完）', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('function flashWhenSettled'), '要有 flashWhenSettled')
