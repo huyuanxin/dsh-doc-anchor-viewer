@@ -167,3 +167,27 @@ test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完�
     assert.ok(j[1].includes('flashWhenSettled'), '滚动后要等停稳再高亮')
   }
 })
+
+test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 关闭', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+
+  // 状态与 ref
+  assert.ok(panel.includes('const [searchedQuery, setSearchedQuery]'), '记住已搜索的词（区分新词与翻条）')
+  assert.ok(panel.includes('const [activeHit, setActiveHit]'), '记录当前命中项')
+  assert.ok(panel.includes('const searchInputRef = useRef(null)'), '搜索框 ref（聚焦用）')
+  assert.ok(panel.includes('const rootRef = useRef(null)'), '根 ref（判断焦点是否在本面板）')
+
+  // 全局键盘处理
+  assert.ok(panel.includes("document.addEventListener('keydown', onKey, true)"), '捕获阶段挂全局 keydown')
+  assert.ok(panel.includes("(key === 'f' || key === 'F')"), 'Ctrl/⌘+F')
+  assert.ok(panel.includes('searchInputRef.current.focus()'), 'Ctrl+F 聚焦搜索框')
+  assert.ok(panel.includes('moveHit(e.shiftKey ? -1 : 1)'), 'Enter 下一条 / Shift+Enter 上一条')
+  assert.ok(panel.includes("setTab('outline')"), 'Esc 切回大纲（关闭搜索）')
+
+  // 翻条回调 & 高亮
+  assert.ok(panel.includes('const moveHit = useCallback'), '要有 moveHit')
+  assert.ok(panel.includes("'dav-otl-row' + (i === activeHit ? ' on' : '')"), '当前命中项高亮')
+  assert.ok(panel.includes('ref: searchInputRef'), '搜索框绑定 ref')
+  assert.ok(panel.includes('ref: rootRef'), '根节点绑定 ref')
+})
