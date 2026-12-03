@@ -302,5 +302,13 @@ test('S11 选中文字直接打标：解析选区 + 工具条 + 落标记', () =
     assert.ok(code.includes('dav-selbar'), name + '有打标工具条')
     assert.ok(code.includes("'标为标记'"), name + '有「标为标记」按钮')
     assert.ok(code.includes('callRemote(remoteRef.current, \'addMark\''), name + '调 addMark')
+    // 切文档时必须清掉选区工具条，避免把 A 的选中文字提交给 B（PR review 抓到）
+    const docChange = code.slice(code.indexOf('useEffect(() => {'), code.indexOf('useEffect(() => {') + 500)
+    assert.ok(code.includes('setSelBar(null)'), name + '有清选区的逻辑')
   }
+  // 主面板在 docId 变化的 effect 里清；侧栏在 absPath 变化的 effect 里清
+  const mainDocEffect = panel.slice(panel.indexOf('if (!docId) { setDoc(null)'), panel.indexOf('getDoc\', { request: { docId }'))
+  assert.ok(mainDocEffect.includes('setSelBar(null)'), '主面板切文档清选区')
+  const tabPathEffect = tab.slice(tab.indexOf('let alive = true'), tab.indexOf('getDocByPath'))
+  assert.ok(tabPathEffect.includes('setSelBar(null)'), '侧栏切路径清选区')
 })
