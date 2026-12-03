@@ -182,6 +182,9 @@ test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () =>
   assert.ok(hit.includes('cloneNode(true)'), '命中时复制页面节点（不移动共享节点）')
   assert.ok(hit.includes('drawImage'), 'canvas 像素要显式拷贝（cloneNode 不复制位图）')
   assert.ok(!hit.includes('host.appendChild(cached.pages[i])'), '不能直接 append 缓存节点（会抽走别的预览）')
+  // setProgress 只属于 DocxView；PDF 缓存命中分支不能调它（ReferenceError，PR review 抓到）
+  assert.ok(!hit.includes('setProgress('), 'PDF 缓存命中分支不能调 setProgress')
+  assert.ok(hit.includes("setState('ready')"), '命中分支必须走到 ready')
 })
 
 test('S7 搜索结果可跳转：norm+occurrence 现场打锚点', () => {
