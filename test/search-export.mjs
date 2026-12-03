@@ -213,3 +213,27 @@ test('S9 搜索键盘快捷键：Ctrl+F 聚焦、Enter/Shift+Enter 翻条、Esc 
   assert.ok(panel.includes('ref: searchInputRef'), '搜索框绑定 ref')
   assert.ok(panel.includes('ref: rootRef'), '根节点绑定 ref')
 })
+
+test('S11 选中文字直接打标：解析选区 + 工具条 + 落标记', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+  // 选区解析 helper
+  assert.ok(src.includes('function resolveSelectionForMark'), '要有选区解析')
+  const fn = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function bytesFromResult'))
+  assert.ok(fn.includes('getSelection'), '读浏览器选区')
+  assert.ok(fn.includes('closest(\'p\')'), '向上找承载段落')
+  assert.ok(fn.includes('occurrence'), '数同文第几次出现，精确锚定')
+  assert.ok(fn.includes('data-anchor'), '优先用已有锚点的 index')
+  assert.ok(fn.includes('normAnchor'), '用归一化全文做锚点')
+
+  // 两个面板都接了选区打标
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+  const tab = src.slice(src.indexOf('function DocxTabPanel'), src.indexOf('function DocxTabTitle'))
+  for (const [name, code] of [['主面板', panel], ['侧栏标签页', tab]]) {
+    assert.ok(code.includes('onMouseUp: onBodyMouseUp'), name + '正文挂了 mouseup')
+    assert.ok(code.includes('const onMarkSelection = useCallback'), name + '有落标记回调')
+    assert.ok(code.includes('dav-selbar'), name + '有打标工具条')
+    assert.ok(code.includes("'标为标记'"), name + '有「标为标记」按钮')
+    assert.ok(code.includes('callRemote(remoteRef.current, \'addMark\''), name + '调 addMark')
+  }
+})
