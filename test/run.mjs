@@ -242,6 +242,30 @@ test('H2 标记：加、列、删；锚点缺失时由 Host 用精确匹配补�
   })
 })
 
+test('H2b 未打锚点的重复段落：index:null 不能当成第 0 段，按 occurrence 落到正确段落', async () => {
+  await withTemp(async (dir) => {
+    // 三段里第 0 段与第 2 段同文——选中第 2 段时客户端可能只给 norm+occurrence
+    const buf = makeDocx([
+      para('重复的标题', ''),
+      para('中间正文，内容不同。', ''),
+      para('重复的标题', ''),
+    ])
+    const p = writeDocx(dir, 'dup.docx', buf)
+    const svc = makeService()
+    const r = await svc.openDoc({ filePath: p })
+    assert.equal(r.ok, true)
+
+    // null index + occurrence=1 → 必须锚到第 2 段（index 2），不是第 0 段
+    const m = await svc.addMark({
+      docId: r.doc.id, text: '重复的标题',
+      anchor: { index: null, norm: '重复的标题', occurrence: 1 },
+    })
+    assert.equal(m.ok, true)
+    assert.equal(m.mark.anchor.index, 2, 'occurrence=1 应命中第二处「重复的标题」')
+    assert.equal(m.mark.anchor.occurrence, 1)
+  })
+})
+
 test('H3 同一份文件重复登记保留标记；改过之后是新记录', async () => {
   await withTemp(async (dir) => {
     const p = join(dir, 'c.docx')

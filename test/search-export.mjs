@@ -265,6 +265,11 @@ test('S11 选中文字直接打标：解析选区 + 工具条 + 落标记', () =
   assert.ok(fn.includes('occurrence'), '数同文第几次出现，精确锚定')
   assert.ok(fn.includes('data-anchor'), '优先用已有锚点的 index')
   assert.ok(fn.includes('normAnchor'), '用归一化全文做锚点')
+  // 未打锚点的段落不能传 index:null（Host 会把 Number(null) 当 0）——只在有锚点时加 index 字段
+  const docxBranch = fn.slice(fn.indexOf('// ---- docx'), fn.indexOf('// ---- PDF'))
+  assert.ok(docxBranch.includes('const anchor = { norm: full, occurrence }'), 'docx 默认只给 norm+occurrence')
+  assert.ok(docxBranch.includes('if (hasIndex) anchor.index ='), '有 DOM 锚点才附加 index')
+  assert.ok(!docxBranch.includes('index: null'), 'docx 不能再无条件传 index:null')
 
   // 两个面板都接了选区打标
   const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
