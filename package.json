@@ -1,6 +1,6 @@
 {
   "name": "dsh-doc-anchor-viewer",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "文档锚点视图：用 docx-preview / PDF.js 按原版式渲染 docx 与 pdf，并把大纲/自定义锚点做成可跳转的定位点，供任意会话复用。",
   "icon": "./icon.svg",
