@@ -384,4 +384,13 @@ test('S12 PDF 选中文字能打标：映射到 paragraphMeta 坐标而非仅靠
   const stamp = src.slice(src.indexOf('function stampMarkAnchor'), src.indexOf('function ensurePdfAnchor'))
   assert.ok(stamp.includes("doc?.kind === 'pdf'"), 'stampMarkAnchor 有 PDF 分支')
   assert.ok(stamp.includes('ensurePdfAnchor('), 'PDF 落标后从 paragraphMeta 补热区')
+
+  // 关键 bug：onBodyMouseUp 只依赖 [docId]，若直接闭包 doc 会读到异步加载前的 null，
+  //   导致 PDF 分支 doc?.kind!=='pdf' 失效 → 工具条不弹。必须用 docRef。
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+  const tab = src.slice(src.indexOf('function DocxTabPanel'), src.indexOf('function DocxTabTitle'))
+  for (const [name, code] of [['主面板', panel], ['侧栏标签页', tab]]) {
+    assert.ok(code.includes('docRef = useRef(doc)'), name + '要有 docRef')
+    assert.ok(code.includes('resolveSelectionForMark(bodyRef.current, e, docRef.current)'), name + '选区解析用 docRef 读最新 doc')
+  }
 })
