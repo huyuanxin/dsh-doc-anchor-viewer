@@ -324,11 +324,16 @@ test('R9 主按钮用官方成对 token，深色主题不是白块白字', () =>
   const j = src.indexOf('`', i + 14)
   const css = src.slice(i, j)
   const btn = css.slice(css.indexOf('.dav-btn.primary{'), css.indexOf('.dav-btn.primary{') + 400)
+  const hov = css.slice(css.indexOf('.dav-btn.primary:hover:not(:disabled){'), css.indexOf('.dav-btn.primary:hover:not(:disabled){') + 300)
 
   // dark 主题下 brand-primary 是近白色，配写死 #fff 就是白块白字
   assert.ok(!/color:\s*#fff\b/.test(btn), '前景色不能写死 #fff')
   assert.ok(btn.includes('button-primary-fill'), '填充用主题感知的 button-primary-fill')
   assert.ok(btn.includes('label-primary-foreground'), '前景用配对的 label-primary-foreground')
+  // hover 必须重设前景：通用 .dav-btn:hover(0,3,0) 会把 color 改回 label-primary，
+  // 只写 background 会在深色下变成「浅底 + 浅字」（PR review 抓到）
+  assert.ok(hov.includes('button-primary-hover'), 'hover 背景用主题 token')
+  assert.ok(hov.includes('label-primary-foreground'), 'hover 也要重设配对前景')
 })
 
 
