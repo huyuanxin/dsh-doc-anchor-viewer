@@ -386,6 +386,30 @@ test('P9 「标记当前段落」已移除，打标统一走选中文字', () =>
   assert.equal(calls, 2, '主面板与侧栏标签页都从 mouseup 取选区，实际 ' + calls)
 })
 
+test('P9b PDF 可选文本层：选中文字也能打标（PR review 要求）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+  // CSS：文本层最小子集（字透明、可选中）
+  assert.ok(src.includes('.dav-pdf-text{'), '要有 PDF 文本层样式')
+  assert.ok(src.includes('.dav-pdf-text span,.dav-pdf-text br'), 'span/br 要透明但可选')
+  assert.ok(src.includes('user-select:text'), '文本层可选中')
+
+  // 渲染：用 PDF.js TextLayer，且设了 --total-scale-factor
+  const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function DocView'))
+  assert.ok(pv.includes('new lib.TextLayer('), '每页渲染 TextLayer')
+  assert.ok(pv.includes("textContentSource: await page.getTextContent()"), '喂 getTextContent')
+  assert.ok(pv.includes("setProperty('--total-scale-factor'"), '按缩放设定文本层比例')
+  assert.ok(pv.includes("className = 'dav-pdf-text'"), '文本层容器带样式类')
+
+  // 选区解析：PDF 分支用选区矩形匹配最近的 paragraphMeta 热区
+  const fn = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function bytesFromResult'))
+  assert.ok(fn.includes(".dav-pdf-text"), '认得 PDF 文本层里的选区')
+  assert.ok(fn.includes("doc?.kind === 'pdf'"), '有 PDF 分支')
+  assert.ok(fn.includes('getRangeAt(0)') && fn.includes('getBoundingClientRect'), '取选区矩形')
+  assert.ok(fn.includes('.dav-pdf-anchor[data-anchor]'), '匹配段落热区拿 index')
+  assert.ok(fn.includes('paragraphMeta'), '从 paragraphMeta 取完整原文做锚点')
+})
+
 
 /* ------------------------------------------------------------------ */
 /* 旋转页 / CropBox 的锚点投影                                         */

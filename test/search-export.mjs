@@ -167,16 +167,16 @@ test('S6 渲染 LRU 缓存：sha1 键、上限 3、命中跳过重渲染', () =>
   assert.ok(src.includes('function cacheGet') && src.includes('function cachePut'), '要有 get/put')
   assert.ok(src.includes('usedAt = Date.now()'), '命中刷新 LRU 时间')
 
-  // docx：命中跳过 renderAsync
-  const dx = src.slice(src.indexOf('function DocxView'), src.indexOf('function DocxView') + 6000)
+  // docx：命中跳过 renderAsync（用下一个函数为界，避免插入代码后固定长度截断）
+  const dx = src.slice(src.indexOf('function DocxView'), src.indexOf('/* ================================================================\n        主面板'))
   assert.ok(dx.includes('cacheGet(sha1)'), 'docx 查缓存')
   assert.ok(dx.includes('cachePut(sha1'), 'docx 写缓存')
   const dHit = dx.slice(dx.indexOf('if (cached'), dx.indexOf('用旧引擎'))
   assert.ok(dHit.includes('appendChild'), '命中时直接插 DOM')
   assert.ok(!dHit.includes('lib.renderAsync('), '命中时不重新渲染')
 
-  // pdf：canvas 不 clone
-  const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function PdfView') + 8000)
+  // pdf：canvas 不 clone（同样用下一个函数为界）
+  const pv = src.slice(src.indexOf('function PdfView'), src.indexOf('function DocView'))
   assert.ok(pv.includes('cacheGet(sha1)') && pv.includes('cachePut(sha1'), 'pdf 查写缓存')
   assert.ok(!pv.includes('cached.pages[i].cloneNode'), 'canvas 不能 clone')
 })
