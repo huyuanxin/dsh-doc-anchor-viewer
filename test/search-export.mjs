@@ -252,6 +252,23 @@ test('S7c 切文档/新搜索作废旧响应，清空搜索状态（PR review �
   assert.ok(docEffect.includes('setActiveHit(-1)'), '切文档清空当前命中')
 })
 
+test('S11b 落标后补锚点按 occurrence 选对重复段落（PR review 抓到）', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('function stampMarkAnchor'), '要有 stampMarkAnchor helper')
+  const fn = src.slice(src.indexOf('function stampMarkAnchor'), src.indexOf('function ensurePdfAnchor'))
+  assert.ok(fn.includes('Number(a.occurrence) || 0'), '读返回锚点的 occurrence')
+  assert.ok(fn.includes('if (seen === want)'), '按第 n 处命中')
+  assert.ok(fn.includes("getAttribute('data-anchor') === null"), '已有锚点不覆盖')
+
+  // 两个面板落成标记后都调用 helper（不是字面 find 第一个）
+  const panel = src.slice(src.indexOf('function DocAnchorPanel'), src.indexOf('/* ================================================================\n        侧栏标签页'))
+  const tab = src.slice(src.indexOf('function DocxTabPanel'), src.indexOf('function DocxTabTitle'))
+  for (const [name, code] of [['主面板', panel], ['侧栏标签页', tab]]) {
+    assert.ok(code.includes('stampMarkAnchor(bodyRef.current, mark)'), name + '补锚点用 occurrence 口径')
+  }
+  assert.ok(!panel.includes("normAnchor(p.textContent) === normAnchor(mark.anchor.norm)"), '不能再 find 第一处')
+})
+
 test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完）', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('function flashWhenSettled'), '要有 flashWhenSettled')
