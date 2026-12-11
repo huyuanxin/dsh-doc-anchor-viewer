@@ -590,6 +590,14 @@ test('W9 跨行标记：anchor 带 spans/spanTexts，跳转整片高亮', async 
       anchor: { index: 1, norm: '这是跨行的第一半和跨行的第二半结束', spans: [1, 2] },
     })
     assert.deepEqual(m2.mark.anchor.spans, [1, 2])
+
+    // 选区精确矩形透传（"选中多少高亮多少"的来源）
+    const m3 = await svc.addMark({
+      docId: 'dw4', text: '这是跨行的第一半和跨行的第二半结束',
+      anchor: { index: 1, norm: '这是跨行的第一半和跨行的第二半结束', hlRects: [{ l: 10, t: 20, w: 100, h: 14 }, { l: 10, t: 40, w: 80, h: 14 }] },
+    })
+    assert.equal(m3.mark.anchor.hlRects.length, 2, 'hlRects 被保留')
+    assert.deepEqual(m3.mark.anchor.hlRects[0], { l: 10, t: 20, w: 100, h: 14 })
   })
 })
 
@@ -597,8 +605,8 @@ test('W10 client 支持整片高亮：jumpTo 按 spans、flashWhenSettled 接数
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('Array.isArray(el) ? el.filter(Boolean)'), 'flashWhenSettled 支持元素数组')
   assert.ok(/const found = spans\.map\(/.test(src), 'jumpTo 按 spans 收集所有元素')
-  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans/exactText')
-  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text\)/g) || []).length === 2, '标记点击都传 spans/exactText')
+  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText, hlRects\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans/exactText/hlRects')
+  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text, m\.anchor\?\.hlRects\)/g) || []).length === 2, '标记点击都传 hlRects')
   assert.ok(src.includes('a.spanTexts'), 'stampMarkAnchor 用 spanTexts 定位各行')
 })
 
@@ -610,12 +618,15 @@ test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依
   assert.ok(fn.includes('replace(/\\s+/g'), '忽略空白差异')
   assert.ok(fn.includes('setStart') && fn.includes('setEnd'), '构造精确 Range')
   assert.ok(src.includes('function flashExactText'), '要有精确高亮函数')
-  // 用 getClientRects 画覆盖层（兼容所有 WebView），不再依赖 CSS Custom Highlight
-  assert.ok(fn.includes('getClientRects'), '按字符矩形高亮')
+  // 首选：打标时存的选区矩形（相对容器坐标），原样重画；退回按文字找 Range
+  assert.ok(fn.includes('hlRects'), '优先用保存的选区矩形')
+  assert.ok(fn.includes('box.scrollLeft') && fn.includes('box.scrollTop'), '相对坐标换算回视口')
+  assert.ok(fn.includes('getClientRects'), '退回按字符矩形高亮')
   assert.ok(fn.includes("className = 'dav-exact-hl'"), '画覆盖层 div')
   assert.ok(src.includes('.dav-exact-hl{position:fixed'), 'fixed 定位的覆盖层样式')
-  // 只检查我们自己的 helper 区域（不能用整份 src：内联的 pdf.js bundle 里可能碰巧含同名串）
-  assert.ok(!fn.includes('CSS.highlights.set'), '不再用不稳定的 Custom Highlight API')
-  // jumpTo 把 exactText 传给 flashWhenSettled（有则只高亮选中文字）
-  assert.ok(/flashWhenSettled\(targets, box, exactText\)/.test(src), '传 exactText 做精确高亮')
+  assert.ok(/flashWhenSettled\(targets, box, exactText, hlRects\)/.test(src), '传 hlRects 做精确高亮')
+  // 打标时捕获选区矩形并存进 anchor
+  const sel = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function placePdfAnchors'))
+  assert.ok(sel.includes("console.info('[docanchor] 选区打标"), '有诊断日志')
+  assert.ok(sel.includes('anchor.hlRects = hlRects'), '选区矩形存进 anchor')
 })
