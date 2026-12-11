@@ -561,3 +561,43 @@ test('W8 read_sentences 工具 action/schema/execute/render 齐全', () => {
   assert.ok(srcHost.includes("case 'read_sentences'"), 'execute 分发')
   assert.ok(srcHost.includes('Array.isArray(v.sentences)'), 'render 有句子分支')
 })
+
+test('W9 跨行标记：anchor 带 spans/spanTexts，跳转整片高亮', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw4', kind: 'pdf', path: 'w4.pdf', title: '跨行标记',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 3, headings: 0 },
+      paragraphs: [
+        { index: 0, text: '第一段开头内容', norm: '第一段开头内容', heading: false, level: 0 },
+        { index: 1, text: '这是跨行的第一半', norm: '这是跨行的第一半', heading: false, level: 0 },
+        { index: 2, text: '和跨行的第二半结束。', norm: '和跨行的第二半结束', heading: false, level: 0 },
+      ],
+      outline: [], occurrence: {}, marks: [],
+    })
+    // 引用跨两段 → Host 算出 spans
+    const m = await svc.addMark({
+      docId: 'dw4', text: '这是跨行的第一半和跨行的第二半结束',
+    })
+    assert.equal(m.ok, true)
+    assert.equal(m.mark.anchor.index, 1, '锚到首段')
+    assert.deepEqual(m.mark.anchor.spans, [1, 2], '覆盖两段')
+    assert.deepEqual(m.mark.anchor.spanTexts, ['这是跨行的第一半', '和跨行的第二半结束。'], '带各段原文供 DOM 定位')
+
+    // 显式给 spans（面板选区）优先采用
+    const m2 = await svc.addMark({
+      docId: 'dw4', text: '这是跨行的第一半和跨行的第二半结束',
+      anchor: { index: 1, norm: '这是跨行的第一半和跨行的第二半结束', spans: [1, 2] },
+    })
+    assert.deepEqual(m2.mark.anchor.spans, [1, 2])
+  })
+})
+
+test('W10 client 支持整片高亮：jumpTo 按 spans、flashWhenSettled 接数组', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('Array.isArray(el) ? el.filter(Boolean)'), 'flashWhenSettled 支持元素数组')
+  assert.ok(/const found = spans\.map\(/.test(src), 'jumpTo 按 spans 收集所有元素')
+  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans')
+  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans\)/g) || []).length === 2, '标记点击都传 spans')
+  assert.ok(src.includes('a.spanTexts'), 'stampMarkAnchor 用 spanTexts 定位各行')
+})
