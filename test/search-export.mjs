@@ -279,7 +279,7 @@ test('S8 高亮等滚动停稳后再触发（长距离滚动不会提前播完�
   assert.ok(fn.includes('setTimeout(finish, 3000)'), '有超时兜底')
 
   // 两处 jumpTo 都必须用 flashWhenSettled（参数可为单个元素或整片 targets）
-  const calls = (src.match(/(?<!function )flashWhenSettled\((?:el|targets), box(?:, exactText(?:, hlRects)?)?\)/g) || []).length
+  const calls = (src.match(/(?<!function )flashWhenSettled\((?:el|targets), box(?:, exactText(?:, hlRects(?:, occurrence)?)?)?\)/g) || []).length
   assert.equal(calls, 2, '主面板与侧栏标签页都要用（实际 ' + calls + '）')
   const jumps = [...src.matchAll(/scrollIntoView\(\{ block: 'center', behavior: 'smooth' \}\)([\s\S]{0,600})/g)]
   assert.equal(jumps.length, 2, '两处 smooth scroll')

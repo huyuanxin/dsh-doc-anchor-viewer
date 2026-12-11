@@ -605,8 +605,8 @@ test('W10 client 支持整片高亮：jumpTo 按 spans、flashWhenSettled 接数
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('Array.isArray(el) ? el.filter(Boolean)'), 'flashWhenSettled 支持元素数组')
   assert.ok(/const found = spans\.map\(/.test(src), 'jumpTo 按 spans 收集所有元素')
-  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText, hlRects\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans/exactText/hlRects')
-  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text, m\.anchor\?\.hlRects\)/g) || []).length === 2, '标记点击都传 hlRects')
+  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText, hlRects, occurrence\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans/exactText/hlRects/occurrence')
+  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text, m\.anchor\?\.hlRects, m\.anchor\?\.occurrence\)/g) || []).length === 2, '标记点击都传 hlRects/occurrence')
   assert.ok(src.includes('a.spanTexts'), 'stampMarkAnchor 用 spanTexts 定位各行')
 })
 
@@ -617,6 +617,11 @@ test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依
   assert.ok(fn.includes('createTreeWalker'), '遍历文本节点')
   assert.ok(fn.includes('replace(/\\s+/g'), '忽略空白差异')
   assert.ok(fn.includes('setStart') && fn.includes('setEnd'), '构造精确 Range')
+  // AI 标记没有选区矩形：从锚点元素起算 + occurrence，避免重复文本高亮第一处
+  assert.ok(fn.includes('nearEl'), '从锚点元素附近起算')
+  assert.ok(fn.includes('occurrence'), '按 occurrence 跳过前 n 次命中')
+  assert.ok(fn.includes('dav-pdf-page-label'), '排除 PDF 页码标签干扰')
+  assert.ok(fn.includes('indexOf(target, fromPos)'), '从偏移继续找重复项')
   assert.ok(src.includes('function flashExactText'), '要有精确高亮函数')
   // 首选：打标时存的选区矩形（相对容器坐标），原样重画；退回按文字找 Range
   assert.ok(fn.includes('hlRects'), '优先用保存的选区矩形')
@@ -624,7 +629,7 @@ test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依
   assert.ok(fn.includes('getClientRects'), '退回按字符矩形高亮')
   assert.ok(fn.includes("className = 'dav-exact-hl'"), '画覆盖层 div')
   assert.ok(src.includes('.dav-exact-hl{position:fixed'), 'fixed 定位的覆盖层样式')
-  assert.ok(/flashWhenSettled\(targets, box, exactText, hlRects\)/.test(src), '传 hlRects 做精确高亮')
+  assert.ok(/flashWhenSettled\(targets, box, exactText, hlRects, occurrence\)/.test(src), '传 hlRects/occurrence 做精确高亮')
   // 打标时捕获选区矩形并存进 anchor
   const sel = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function placePdfAnchors'))
   assert.ok(sel.includes("console.info('[docanchor] 选区打标"), '有诊断日志')
