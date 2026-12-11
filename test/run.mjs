@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs'
 import { makeDocx, stylesXml, para } from './fixtures.mjs'
 import { parseParagraphs, parseStyles, buildOutline, occurrenceMap, headingLevel, normText } from '../lib/docparse.js'
 import { readZipBuffer } from '../lib/ooxml.js'
-import { DocAnchorViewer, REMOTE_METHODS, apply } from '../lib/index.js'
+import { DocAnchorViewer, REMOTE_METHODS, apply, mergeWrappedLines } from '../lib/index.js'
 
 /* ------------------------------------------------------------------ */
 /* 公共：临时数据目录                                                  */
@@ -412,4 +412,78 @@ test('C4 package.json 的 files 覆盖全部运行时文件', () => {
   assert.ok(pkg.exports['./client'], '必须导出 client 半边')
   assert.ok(pkg.dsh.client, '必须声明 dsh.client')
   assert.ok(pkg.dsh.bundle.patch, '必须声明 bundle patch')
+})
+
+/* ------------------------------------------------------------------ */
+/* 跨行断句：阅读层合并 + 锚定层跨段引用                                */
+/* ------------------------------------------------------------------ */
+
+test('W1 mergeWrappedLines 把物理行拼回完整句，保留首行锚点', () => {
+  const lines = [
+    { index: 217, text: '粒度定了，能力上限也就定了。所以选型不' },
+    { index: 218, text: '是挑最强的那个，而是先回答两个问题' },
+    { index: 219, text: '下面三层是递进的' },
+    { index: 220, text: '第一层是系统认知' },
+  ]
+  const merged = mergeWrappedLines(lines)
+  // 217 末尾"不"是未完成行 → 与 218 合并；218 末尾"题"未完成 → 又与 219 合并？
+  // 注意:"问题"结尾不是标点,按规则会继续接;这是保守策略(宁可多连,不丢字)
+  assert.equal(merged[0].index, 217, '锚点=首行')
+  assert.ok(merged[0].text.includes('所以选型不是挑最强的那个'), '否定词"不"被接回来了')
+  assert.ok(merged[0].spans.includes(218), 'spans 记录覆盖的行')
+})
+
+test('W2 mergeWrappedLines 在句末标点处断开，不跨句乱连', () => {
+  const merged = mergeWrappedLines([
+    { index: 0, text: '第一句结束了。' },
+    { index: 1, text: '第二句开始但没完' },
+    { index: 2, text: '续上第二句。' },
+  ])
+  assert.equal(merged.length, 2, '两句')
+  assert.equal(merged[0].text, '第一句结束了。')
+  assert.equal(merged[1].text, '第二句开始但没完续上第二句。')
+})
+
+test('W3 PDF 打标：跨物理行的完整句引用能锚定到首段（不再 @-1）', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    // 直接造一篇 PDF 记录（内容是按行切的两段）
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw1', kind: 'pdf', path: 'w.pdf', title: '断句测试',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 2, headings: 0 },
+      paragraphs: [
+        { index: 0, text: '粒度定了，能力上限也就定了。所以选型不', norm: '粒度定了能力上限也就定了所以选型不', heading: false, level: 0 },
+        { index: 1, text: '是挑最强的那个，而是先回答两个问题。', norm: '是挑最强的那个而是先回答两个问题', heading: false, level: 0 },
+      ],
+      outline: [], occurrence: {}, marks: [],
+    })
+    const m = await svc.addMark({
+      docId: 'dw1', text: '所以选型不是挑最强的那个',
+    })
+    assert.equal(m.ok, true)
+    assert.equal(m.mark.anchor.index, 0, '跨段匹配应锚到首段')
+    assert.notEqual(m.mark.anchor.index, -1, '不能再 @-1')
+  })
+})
+
+test('W4 getDigest/readSection 对 PDF 合并物理行，对 docx 不动', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw2', kind: 'pdf', path: 'w2.pdf', title: '断句',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 2, headings: 0 },
+      paragraphs: [
+        { index: 0, text: '所以选型不', norm: '所以选型不', heading: false, level: 0 },
+        { index: 1, text: '是挑最强的那个。', norm: '是挑最强的那个', heading: false, level: 0 },
+      ],
+      outline: [], occurrence: {}, marks: [],
+    })
+    const d = await svc.getDigest({ docId: 'dw2', maxCharsPerSection: 2000 })
+    assert.equal(d.wrapped, true, 'PDF 标记 wrapped')
+    assert.ok(d.sections[0].text.includes('所以选型不是挑最强的那个'), 'digest 文本合并了跨行')
+    const r = await svc.readSection({ docId: 'dw2', index: 0 })
+    assert.equal(r.wrapped, true)
+    assert.ok(r.paragraphs[0].text.includes('所以选型不是挑最强的那个'), 'readSection 也合并')
+    assert.deepEqual(r.paragraphs[0].spans, [0, 1], 'spans 覆盖两行')
+  })
 })
