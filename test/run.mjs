@@ -685,6 +685,6 @@ test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依
   assert.ok(fn.includes('r.width * (start / len)'), '按字符比例切子矩形')
   // 打标时捕获选区矩形并存进 anchor
   const sel = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function placePdfAnchors'))
-  assert.ok(sel.includes("console.info('[docanchor] 选区打标"), '有诊断日志')
   assert.ok(sel.includes('anchor.hlRects = hlRects'), '选区矩形存进 anchor')
+  assert.ok(!sel.includes('dav-diag'), '不留调试浮层')
 })
