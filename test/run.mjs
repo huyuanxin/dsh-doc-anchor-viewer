@@ -628,12 +628,36 @@ test('W9 跨行标记：anchor 带 spans/spanTexts，跳转整片高亮', async 
   })
 })
 
+test('W13 PDF 行内高亮区间 hlSegs：单段/跨段都算出字符起止', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw6', kind: 'pdf', path: 'w6.pdf', title: '行内高亮',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 3, headings: 0 },
+      paragraphs: [
+        { index: 0, text: '前缀文字知识切成了什么粒度后缀', norm: '前缀文字知识切成了什么粒度后缀', heading: false, level: 0, rect: { x: 10, y: 700, w: 200, h: 14 }, page: 1 },
+        { index: 1, text: '另一段内容。', norm: '另一段内容', heading: false, level: 0, rect: { x: 10, y: 680, w: 100, h: 14 }, page: 1 },
+        { index: 2, text: '结束。', norm: '结束', heading: false, level: 0, rect: { x: 10, y: 660, w: 50, h: 14 }, page: 1 },
+      ],
+      outline: [], occurrence: {}, marks: [],
+    })
+    // 单段内引用（非整段）
+    const m = await svc.addMark({ docId: 'dw6', text: '知识切成了什么粒度' })
+    assert.equal(m.ok, true)
+    assert.equal(m.mark.anchor.index, 0)
+    assert.ok(Array.isArray(m.mark.anchor.hlSegs), '有行内区间')
+    assert.equal(m.mark.anchor.hlSegs[0].index, 0)
+    assert.equal(m.mark.anchor.hlSegs[0].start, 4, '从第 4 个字开始（跳过"前缀文字"）')
+    assert.equal(m.mark.anchor.hlSegs[0].end, 4 + 9, '覆盖 9 个字')
+  })
+})
+
 test('W10 client 支持整片高亮：jumpTo 按 spans、flashWhenSettled 接数组', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('Array.isArray(el) ? el.filter(Boolean)'), 'flashWhenSettled 支持元素数组')
   assert.ok(/const found = spans\.map\(/.test(src), 'jumpTo 按 spans 收集所有元素')
-  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText, hlRects, occurrence\)/g) || []).length === 2, '两个面板 jumpTo 都收 spans/exactText/hlRects/occurrence')
-  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text, m\.anchor\?\.hlRects, m\.anchor\?\.occurrence\)/g) || []).length === 2, '标记点击都传 hlRects/occurrence')
+  assert.ok((src.match(/jumpTo = useCallback\(\(index, key, spans, exactText, hlRects, occurrence, hlSegs\)/g) || []).length === 2, '两个面板 jumpTo 都收 hlSegs')
+  assert.ok((src.match(/jumpTo\(m\.anchor\?\.index, 'm' \+ m\.id, m\.anchor\?\.spans, m\.text, m\.anchor\?\.hlRects, m\.anchor\?\.occurrence, m\.anchor\?\.hlSegs\)/g) || []).length === 2, '标记点击都传 hlSegs')
   assert.ok(src.includes('a.spanTexts'), 'stampMarkAnchor 用 spanTexts 定位各行')
 })
 
@@ -656,7 +680,9 @@ test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依
   assert.ok(fn.includes('getClientRects'), '退回按字符矩形高亮')
   assert.ok(fn.includes("className = 'dav-exact-hl'"), '画覆盖层 div')
   assert.ok(src.includes('.dav-exact-hl{position:fixed'), 'fixed 定位的覆盖层样式')
-  assert.ok(/flashWhenSettled\(targets, box, exactText, hlRects, occurrence\)/.test(src), '传 hlRects/occurrence 做精确高亮')
+  assert.ok(/flashWhenSettled\(targets, box, exactText, hlRects, occurrence, hlSegs\)/.test(src), '传 hlSegs 做精确高亮')
+  assert.ok(src.includes("source = 'hlSegs'"), 'hlSegs 兜底路径')
+  assert.ok(fn.includes('r.width * (start / len)'), '按字符比例切子矩形')
   // 打标时捕获选区矩形并存进 anchor
   const sel = src.slice(src.indexOf('function resolveSelectionForMark'), src.indexOf('function placePdfAnchors'))
   assert.ok(sel.includes("console.info('[docanchor] 选区打标"), '有诊断日志')
