@@ -158,11 +158,14 @@ test('A1 锚点匹配只用精确相等：短表头不会被长段「包含」�
   assert.ok(!/\.includes\(/.test(body), 'stampAnchors 里不允许出现 includes（会误匹配短文本）')
 })
 
-test('A2 锚点键的归一化实现与 Host 完全一致', () => {
+test('A2 锚点键的归一化实现与 Host 完全一致（含 NFKC 折叠）', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const m = /function normAnchor\(s\) \{\s*return (String\(s \?\? ''\)\.replace\(\/\\s\+\/g, ''\)\.trim\(\))/.exec(src)
-  assert.ok(m, '客户端 normAnchor 必须与 Host normText 用同一条正则')
+  const body = src.slice(src.indexOf('function normAnchor(s)'), src.indexOf('function normAnchor(s)') + 300)
+  assert.ok(body.includes("normalize('NFKC')"), '客户端 normAnchor 必须做 NFKC 折叠')
+  assert.ok(body.includes('.replace(/\\s+/g, \'\').trim()'), '且去空白')
+  // Host normText 同样 NFKC
   assert.equal(normText(' a b\tc\n'), 'abc')
+  assert.equal(normText('⾃⼈⼒'), '自人力', 'CJK 兼容异体字折叠为常用字')
 })
 
 /* ------------------------------------------------------------------ */
@@ -560,6 +563,30 @@ test('W8 read_sentences 工具 action/schema/execute/render 齐全', () => {
   const srcHost = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
   assert.ok(srcHost.includes("case 'read_sentences'"), 'execute 分发')
   assert.ok(srcHost.includes('Array.isArray(v.sentences)'), 'render 有句子分支')
+})
+
+test('W12 CJK 兼容异体字：AI 用常用字打标能锚到 PDF 里的异体字原文', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    // PDF 原文用兼容区异体字：⾃(U+2F83) ⼈(U+2F08) ⼒(U+2F52) ⽽(U+2F7D)
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw5', kind: 'pdf', path: 'w5.pdf', title: '异体字',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 2, headings: 0 },
+      paragraphs: [
+        { index: 0, text: '差别也不在模型，⽽在各⾃把知识切成了什么粒度。', norm: '差别也不在模型,⽽在各⾃把知识切成了什么粒度', heading: false, level: 0 },
+        { index: 1, text: '能⼒上限也就定了。', norm: '能⼒上限也就定了', heading: false, level: 0 },
+      ],
+      outline: [], occurrence: {}, marks: [],
+    })
+    // AI 用常用字（而/自/力），与原文的异体字（⽽/⾃/⼒）码位不同
+    const m = await svc.addMark({ docId: 'dw5', text: '差别也不在模型，而在各自把知识切成了什么粒度' })
+    assert.equal(m.ok, true)
+    assert.equal(m.mark.anchor.index, 0, 'NFKC 折叠后精确命中，不再 @-1')
+    // 搜索同样能用常用字命中
+    const s = await svc.search({ docId: 'dw5', query: '各自把知识' })
+    assert.equal(s.total, 1, 'NFKC 后搜索命中')
+    assert.equal(s.hits[0].index, 0)
+  })
 })
 
 test('W9 跨行标记：anchor 带 spans/spanTexts，跳转整片高亮', async () => {
