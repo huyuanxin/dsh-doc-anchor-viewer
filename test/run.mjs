@@ -602,7 +602,7 @@ test('W10 client 支持整片高亮：jumpTo 按 spans、flashWhenSettled 接数
   assert.ok(src.includes('a.spanTexts'), 'stampMarkAnchor 用 spanTexts 定位各行')
 })
 
-test('W11 精确高亮：标记文字按字符范围高亮，不整行', () => {
+test('W11 精确高亮：按 Range 字符矩形画覆盖层，不整行、不依赖新 API', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes('function findTextRangeInBox'), '要有精确 Range 定位 helper')
   const fn = src.slice(src.indexOf('function findTextRangeInBox'), src.indexOf('function flashWhenSettled'))
@@ -610,8 +610,12 @@ test('W11 精确高亮：标记文字按字符范围高亮，不整行', () => {
   assert.ok(fn.includes('replace(/\\s+/g'), '忽略空白差异')
   assert.ok(fn.includes('setStart') && fn.includes('setEnd'), '构造精确 Range')
   assert.ok(src.includes('function flashExactText'), '要有精确高亮函数')
-  assert.ok(src.includes('CSS.highlights.set'), '用 CSS Custom Highlight')
-  assert.ok(src.includes('::highlight(dav-exact)'), '有高亮样式')
+  // 用 getClientRects 画覆盖层（兼容所有 WebView），不再依赖 CSS Custom Highlight
+  assert.ok(fn.includes('getClientRects'), '按字符矩形高亮')
+  assert.ok(fn.includes("className = 'dav-exact-hl'"), '画覆盖层 div')
+  assert.ok(src.includes('.dav-exact-hl{position:fixed'), 'fixed 定位的覆盖层样式')
+  // 只检查我们自己的 helper 区域（不能用整份 src：内联的 pdf.js bundle 里可能碰巧含同名串）
+  assert.ok(!fn.includes('CSS.highlights.set'), '不再用不稳定的 Custom Highlight API')
   // jumpTo 把 exactText 传给 flashWhenSettled（有则只高亮选中文字）
   assert.ok(/flashWhenSettled\(targets, box, exactText\)/.test(src), '传 exactText 做精确高亮')
 })
