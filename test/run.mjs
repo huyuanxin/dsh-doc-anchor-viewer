@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs'
 import { makeDocx, stylesXml, para } from './fixtures.mjs'
 import { parseParagraphs, parseStyles, buildOutline, occurrenceMap, headingLevel, normText } from '../lib/docparse.js'
 import { readZipBuffer } from '../lib/ooxml.js'
-import { DocAnchorViewer, REMOTE_METHODS, apply, mergeWrappedLines } from '../lib/index.js'
+import { DocAnchorViewer, REMOTE_METHODS, apply, buildDocTools, mergeWrappedLines, splitTextIntoSentences, splitIntoSentences } from '../lib/index.js'
 
 /* ------------------------------------------------------------------ */
 /* 公共：临时数据目录                                                  */
@@ -486,4 +486,78 @@ test('W4 getDigest/readSection 对 PDF 合并物理行，对 docx 不动', async
     assert.ok(r.paragraphs[0].text.includes('所以选型不是挑最强的那个'), 'readSection 也合并')
     assert.deepEqual(r.paragraphs[0].spans, [0, 1], 'spans 覆盖两行')
   })
+})
+
+/* ------------------------------------------------------------------ */
+/* 按句阅读（read_sentences）                                           */
+/* ------------------------------------------------------------------ */
+
+test('W5 splitTextIntoSentences 正确断句，不误伤小数/省略号/引号', () => {
+  const s = splitTextIntoSentences('版本是3.14版本。第一句话！第二句……结束。"他说完了。"再续。')
+  assert.ok(s.includes('版本是3.14版本。'), '小数点不断句')
+  assert.ok(s.includes('第一句话！'), '中文叹号断句')
+  assert.ok(s.some((x) => x.includes('第二句……结束。')), '省略号不中途断句')
+  assert.ok(s.some((x) => x.includes('他说完了。"')), '句末句号后直引号并入本句')
+})
+
+test('W6 splitIntoSentences 每句锚到起始物理行、spans 覆盖跨行', () => {
+  const paras = [
+    { index: 0, text: '所以选型不', page: 2 },
+    { index: 1, text: '是挑最强的那个。第二句开始了。', page: 2 },
+  ]
+  const ss = splitIntoSentences(paras)
+  assert.equal(ss.length, 2, '断成两句')
+  assert.ok(ss[0].text.includes('所以选型不是挑最强的那个'), '第一句跨行合并且带"不"')
+  assert.equal(ss[0].index, 0, '锚到首行')
+  assert.deepEqual(ss[0].spans, [0, 1], 'spans 覆盖两行')
+  assert.equal(ss[0].page, 2, '带页码')
+  // 第二句从同一物理行(1)中间开始 → 锚到该行
+  assert.equal(ss[1].text, '第二句开始了。')
+  assert.equal(ss[1].index, 1)
+})
+
+test('W7 readSentences 分页 + leadIn + query 定位', async () => {
+  await withTemp(async () => {
+    const svc = new DocAnchorViewer({}, {})
+    const paras = []
+    for (let i = 0; i < 10; i++) paras.push({ index: i, text: `第${i}句话内容。`, norm: `第${i}句话内容`, heading: false, level: 0 })
+    await svc.store.saveDoc({
+      schemaVersion: 1, id: 'dw3', kind: 'docx', path: 'w3.docx', title: '按句读',
+      size: 10, mtimeMs: 0, openedAt: '', stats: { paragraphs: 10, headings: 0 },
+      paragraphs: paras, outline: [], occurrence: {}, marks: [],
+    })
+    const p1 = await svc.readSentences({ docId: 'dw3', start: 0, count: 3 })
+    assert.equal(p1.total, 10)
+    assert.equal(p1.sentences.length, 3)
+    assert.equal(p1.sentences[0].text, '第0句话内容。')
+    assert.equal(p1.leadIn, null, '首页无 leadIn')
+    assert.equal(p1.hasMore, true)
+    assert.equal(p1.nextStart, 3)
+
+    const p2 = await svc.readSentences({ docId: 'dw3', start: p1.nextStart, count: 3 })
+    assert.equal(p2.sentences[0].text, '第3句话内容。')
+    assert.equal(p2.leadIn.text, '第2句话内容。', '翻页带上页末句作衔接')
+
+    const pq = await svc.readSentences({ docId: 'dw3', query: '第7句' })
+    assert.equal(pq.sentences[0].text, '第7句话内容。', 'query 定位到该句')
+
+    const last = await svc.readSentences({ docId: 'dw3', start: 8, count: 10 })
+    assert.equal(last.hasMore, false, '读到底')
+    assert.equal(last.nextStart, undefined)
+  })
+})
+
+test('W8 read_sentences 工具 action/schema/execute/render 齐全', () => {
+  assert.ok(REMOTE_METHODS.includes('readSentences'), 'Remote 方法已暴露')
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.ok(src.includes("desc('readSentences', 'request')"), 'client descriptor 对齐')
+  const reg = []
+  buildDocTools({ get: (k) => (k === 'tools' ? { register: (d) => { reg.push(d); return () => {} } } : undefined) }, new DocAnchorViewer({}, {}))
+  const def = reg[0]
+  assert.ok(def.parameters.properties.action.enum.includes('read_sentences'), '工具 action 含 read_sentences')
+  assert.ok(def.parameters.properties.start, '有 start 参数')
+  assert.ok(def.parameters.properties.count, '有 count 参数')
+  const srcHost = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  assert.ok(srcHost.includes("case 'read_sentences'"), 'execute 分发')
+  assert.ok(srcHost.includes('Array.isArray(v.sentences)'), 'render 有句子分支')
 })
